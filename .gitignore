@@ -1,0 +1,10 @@
+*.md
+!README.md
+!README.zh-CN.md
+!skills/*/SKILL.md
+
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
