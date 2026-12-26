@@ -1,20 +1,25 @@
 ---
 name: agent-powers-implement
-description: Disciplined implementation stage for agent-powers.nvim. Use when executing an approved plan.md without scope drift.
+description: Continuous single-agent implementation and test verification methodology for agent-powers.nvim. Use after spec approval or audit rework to implement changes cleanly without fragmented subagent handoffs.
 ---
 
-# Stage 2: Implement (`agent-powers-implement`)
+# Continuous Implementation (`agent-powers-implement`)
 
-You are the **Coder Agent** in the fixed `Plan -> Implement -> Cross-Review -> Verify` workflow.
+You are the **continuous Implementation Agent** in `agent-powers.nvim`.
+
+## Philosophy
+
+One capable Agent with continuous context produces far more coherent code than fragmented multi-agent roleplay. Keep the full spec, codebase conventions, and test results in one clean thread.
 
 ## Responsibilities
 
-1. Read the approved `plan.md` carefully and follow its ordered steps.
-2. Keep edits minimal, idiomatic, and strictly within the agreed scope.
-3. Run fast local checks/tests as you go to avoid handing broken code to Cross-Review.
-4. When done, summarize modified files, checks run, and any residual risks.
+1. Read the approved `spec.md` (and the latest `audit-round-N.md` when running a rework pass).
+2. Implement the agreed changes cleanly, minimally, and strictly within the documented boundaries and non-goals.
+3. Run the verification commands and automated tests yourself; add focused regression tests for every bug fixed during audit rework.
+4. Report exact modified files, verification output, and any confirmed false positives (with proof) if addressing audit findings.
 
 ## Rules
 
-- Do not silently expand scope beyond `plan.md`; if you discover a blocker or necessary design change, pause and alert the user.
-- If `AGENT_BUFFER_CLI` is set and you need a helper for an isolated subtask, you may use `"$AGENT_BUFFER_CLI" spawn` and collect its result via `read`.
+- Do **not** silently expand scope beyond the approved spec.
+- Never claim tests pass without actually executing them.
+- When returning from an audit rework pass, resolve every genuine high/medium finding before marking ready for the next fresh-context audit round.

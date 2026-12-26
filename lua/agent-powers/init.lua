@@ -8,46 +8,49 @@ local M = {}
 local wired = false
 
 local ARTIFACT_TEMPLATES = {
-  plan = {
-    "# Plan",
+  spec = {
+    "# Specification",
     "",
-    "## Goal",
-    "",
-    "- ",
-    "",
-    "## Context & Baseline",
+    "## Why & Goal",
     "",
     "- ",
     "",
-    "## Steps",
+    "## Non-Goals & Boundaries",
+    "",
+    "- ",
+    "",
+    "## Requirements & Acceptance Criteria",
     "",
     "- [ ] ",
     "",
-    "## Verification Criteria",
+    "## Technical Plan & Affected Files",
+    "",
+    "- ",
+    "",
+    "## Verification Commands",
     "",
     "- ",
   },
-  review = {
-    "# Cross-Review",
+  audit = {
+    "# Fresh-Context Audit",
     "",
-    "## Findings",
+    "## Snapshot & Scope",
     "",
+    "- Round: ",
+    "- Snapshot: ",
+    "- Focus: ",
+    "- Auditor: ",
+    "",
+    "## Findings (Evidence Required)",
+    "",
+    "<!-- For each real issue, record severity, category, file:line, evidence, spec_ref, and suggested_fix. -->",
     "- ",
     "",
-    "## Human Disposition",
+    "## Convergence Assessment",
     "",
-    "- [ ] Approved / Changes requested",
-  },
-  uat = {
-    "# UAT & Verification",
-    "",
-    "## Automated Tests",
-    "",
-    "- [ ] ",
-    "",
-    "## Manual Acceptance Checklist",
-    "",
-    "- [ ] ",
+    "- Converged (no new high/medium findings): no",
+    "- Remaining test gaps: ",
+    "- Human disposition: [ ] Fix & Re-audit  [ ] Approved",
   },
 }
 
@@ -55,70 +58,154 @@ local function notify(msg, level)
   vim.notify("agent-powers: " .. msg, level or vim.log.levels.INFO)
 end
 
----Resolve the artifact file path for a workflow stage.
----@param stage string
----@param root? string
----@return string
-function M.artifact_path(stage, root)
-  root = root or state.project_root()
-  local arts = config.options.artifacts
-  if stage == "review" then
-    return root .. "/" .. arts.review
-  elseif stage == "verify" then
-    return root .. "/" .. arts.uat
+---List available linear workflow presets and custom workflows with metadata.
+---@return { name: string, description: string, stages: string[] }[]
+function M.workflows()
+  local out = {}
+  for _, name in ipairs(config.list_workflows()) do
+    local wf = config.get_workflow(name)
+    if wf then
+      out[#out + 1] = {
+        name = wf.name,
+        description = wf.description,
+        stages = config.stage_names(wf.name),
+      }
+    end
   end
-  return root .. "/" .. arts.plan
+  return out
 end
 
-local function ensure_artifact(stage, root, goal)
-  local path = M.artifact_path(stage, root)
+---Resolve the artifact file path for a workflow stage (and optional audit round).
+---@param stage string
+---@param root? string
+---@param run? table
+---@param round? integer
+---@return string
+function M.artifact_path(stage, root, run, round)
+  root = root or (run and run.root) or state.project_root()
+  run = run or state.get(root)
+  local def = config.stage_def(run, stage)
+  local st = run and run.stages and run.stages[stage]
+  local rnum = round or (st and st.round and st.round > 0 and st.round) or 1
+  local fname = config.artifact_filename(def, stage, rnum)
+  return root .. "/" .. fname
+end
+
+local function ensure_artifact(stage, root, goal, run, meta)
+  meta = meta or {}
+  local path = M.artifact_path(stage, root, run, meta.round)
   if vim.fn.filereadable(path) == 1 then
     return path
   end
-  local key = (stage == "review" and "review") or (stage == "verify" and "uat") or "plan"
-  local lines = vim.deepcopy(ARTIFACT_TEMPLATES[key])
-  if key == "plan" and goal and goal ~= "" then
-    lines[5] = "- " .. goal
+  local def = config.stage_def(run, stage)
+  local tpl_key = (def and def.artifact_key)
+    or ((stage == "audit" or stage == "reaudit") and "audit")
+    or (stage == "spec" and "spec")
+    or nil
+
+  local lines
+  if tpl_key == "spec" then
+    lines = vim.deepcopy(ARTIFACT_TEMPLATES.spec)
+    if goal and goal ~= "" then
+      lines[5] = "- " .. goal
+    end
+  elseif tpl_key == "audit" then
+    local rnum = math.max(1, tonumber(meta.round) or 1)
+    lines = vim.deepcopy(ARTIFACT_TEMPLATES.audit)
+    lines[1] = ("# Fresh-Context Audit — Round %d"):format(rnum)
+    lines[5] = "- Round: " .. tostring(rnum)
+    lines[6] = "- Snapshot: " .. tostring(meta.snapshot or "(pending)")
+    lines[7] = "- Focus: " .. tostring(meta.angle or config.options.default_audit_angle or "all")
+    lines[8] = "- Auditor: " .. tostring(meta.profile or "auto")
+  else
+    local title = stage:sub(1, 1):upper() .. stage:sub(2)
+    lines = {
+      "# " .. title,
+      "",
+      "## Goal",
+      "",
+      "- " .. ((goal and goal ~= "") and goal or ""),
+      "",
+      "## Output",
+      "",
+      "- ",
+    }
+  end
+  local parent = vim.fs.dirname(path)
+  if parent and parent ~= "" and vim.fn.isdirectory(parent) == 0 then
+    pcall(vim.fn.mkdir, parent, "p")
   end
   pcall(vim.fn.writefile, lines, path)
   return path
 end
 
----Build a concise stage prompt referencing the plain Markdown artifacts.
+local function previous_artifact(run, stage)
+  local defs = config.resolve_stages(run)
+  for i, d in ipairs(defs) do
+    if d.name == stage and i > 1 then
+      return M.artifact_path(defs[i - 1].name, run.root, run)
+    end
+  end
+  return M.artifact_path(stage, run.root, run)
+end
+
+local function latest_audit_artifact(run)
+  if type(run.audit_rounds) == "table" and #run.audit_rounds > 0 then
+    local last = run.audit_rounds[#run.audit_rounds]
+    if last and type(last.artifact) == "string" and last.artifact ~= "" then
+      return last.artifact
+    end
+  end
+  return "none"
+end
+
+---Build a concise stage prompt purely from the declarative stage definition (string template or function).
 ---@param run table
 ---@param stage string
 ---@return string
 function M.stage_prompt(run, stage)
-  local plan_file = M.artifact_path("plan", run.root)
-  local review_file = M.artifact_path("review", run.root)
-  local uat_file = M.artifact_path("verify", run.root)
+  local def = config.stage_def(run, stage)
+  local st = run.stages and run.stages[stage] or {}
+  local round = (st.round and st.round > 0) and st.round or 1
+  local artifact = M.artifact_path(stage, run.root, run, round)
+  local prev_artifact = previous_artifact(run, stage)
+  local goal_text = run.goal ~= "" and run.goal or "(clarify with user)"
+  local angle = st.angle or config.options.default_audit_angle or "all"
+  local angle_desc = config.AUDIT_ANGLES[angle] or angle
 
-  if stage == "plan" then
-    return (
-      "You are the Planner Agent for this repository (%s).\n"
-      .. "Goal: %s\n"
-      .. "Explore the codebase (including cold-start baseline if needed) and write a clear, actionable plan into `%s`.\n"
-      .. "Stop after updating `%s` and wait for human review before any code edits."
-    ):format(run.root, run.goal ~= "" and run.goal or "(clarify with user)", plan_file, plan_file)
-  elseif stage == "implement" then
-    return (
-      "You are the Coder Agent.\n"
-      .. "Implement the approved steps in `%s` cleanly and minimally.\n"
-      .. "Report modified files and how to verify them when finished."
-    ):format(plan_file)
-  elseif stage == "review" then
-    return (
-      "You are the independent Cross-Review Agent.\n"
-      .. "Inspect `git diff` against `%s`. Do not rubber-stamp changes.\n"
-      .. "Write only concrete, actionable findings (bugs, regressions, edge cases, scope drift) into `%s`."
-    ):format(plan_file, review_file)
+  local ctx = {
+    root = run.root,
+    goal = goal_text,
+    stage = stage,
+    role = (def and def.role) or "main",
+    workflow = run.workflow or "sdd",
+    artifact = artifact,
+    prev_artifact = prev_artifact,
+    feedback_artifact = latest_audit_artifact(run),
+    round = round,
+    snapshot = st.snapshot or "working-tree",
+    angle = angle,
+    angle_desc = angle_desc,
+  }
+
+  if def and def.prompt then
+    if type(def.prompt) == "function" then
+      local ok, rendered = pcall(def.prompt, run, ctx)
+      if ok and type(rendered) == "string" and rendered ~= "" then
+        return rendered
+      end
+    elseif type(def.prompt) == "string" and def.prompt ~= "" then
+      return (def.prompt:gsub("{([%w_]+)}", function(k)
+        return tostring(ctx[k] or ("{" .. k .. "}"))
+      end))
+    end
   end
 
   return (
-    "You are the Tester / Verification Agent.\n"
-    .. "Based on `%s` and the current `git diff`, run relevant tests and update `%s` with automated results and a concise UAT checklist.\n"
-    .. "Highlight any failures clearly so they can be fixed before final approval."
-  ):format(plan_file, uat_file)
+    "You are the %s Agent running stage '%s' of workflow '%s' in `%s`.\n"
+    .. "Goal: %s\n"
+    .. "Reference `%s` and write your stage output into `%s`."
+  ):format(ctx.role, stage, ctx.workflow, run.root, goal_text, prev_artifact, artifact)
 end
 
 ---Return the active/stored workflow run for a project root.
@@ -137,44 +224,123 @@ function M.summary(root)
     return nil
   end
   local st = run.stages and run.stages[run.stage]
+  local def = config.stage_def(run, run.stage)
   local tag = (run.status == "paused" and "paused")
     or (st and st.status == "awaiting_approval" and "gate")
     or (st and st.status == "needs_attention" and "!")
     or (st and st.status)
     or run.status
-  return ("%s [%s]"):format(run.stage, tag)
+  local stage_label = run.stage
+  if def and def.fresh_context and st and (st.round or 0) > 0 then
+    stage_label = ("%s#%d"):format(run.stage, st.round)
+  end
+  if run.workflow and run.workflow ~= (config.options.default_workflow or "sdd") then
+    return ("%s:%s [%s]"):format(run.workflow, stage_label, tag)
+  end
+  return ("%s [%s]"):format(stage_label, tag)
 end
 
 ---Open the plain Markdown artifact for a stage in a native buffer.
 ---@param stage? string
 ---@param root? string
+---@param round? integer
 ---@return integer bufnr
-function M.open_artifact(stage, root)
+function M.open_artifact(stage, root, round)
   local run = state.get(root)
-  stage = stage or (run and run.stage) or "plan"
-  local path = ensure_artifact(stage, root or (run and run.root) or state.project_root(), run and run.goal)
+  stage = stage or (run and run.stage) or "spec"
+  local st = run and run.stages and run.stages[stage]
+  local rnum = round or (st and st.round and st.round > 0 and st.round) or 1
+  local path = ensure_artifact(stage, root or (run and run.root) or state.project_root(), run and run.goal, run, {
+    round = rnum,
+    snapshot = st and st.snapshot or nil,
+    angle = st and st.angle or nil,
+    profile = st and st.profile or nil,
+  })
   vim.cmd.edit(vim.fn.fnameescape(path))
   return vim.api.nvim_get_current_buf()
 end
 
----Start a new fixed workflow (Plan -> Implement -> Cross-Review -> Verify) for the project.
+---Start a new workflow (default: `sdd`, or `audit` / any custom linear workflow via `opts.workflow`).
 ---@param goal? string
----@param opts? { root?: string, launch?: boolean, open_panel?: boolean, dry_run?: boolean }
----@return table run
+---@param opts? { root?: string, workflow?: string, launch?: boolean, open_panel?: boolean, dry_run?: boolean }
+---@return table|nil run, string|nil err
 function M.start(goal, opts)
   opts = opts or {}
   local root = opts.root or state.project_root()
-  local run = state.create_run(root, goal or "")
-  ensure_artifact("plan", root, run.goal)
+
+  -- Validate requested workflow BEFORE touching or stopping any running Agent from the current run
+  local wf, wf_err = config.get_workflow(opts.workflow)
+  if not wf then
+    notify(tostring(wf_err), vim.log.levels.ERROR)
+    return nil, wf_err
+  end
+
+  -- Stop any live running stage buffers from the previous run before superseding & archiving it
+  local prev = state.get(root)
+  if prev and (prev.status == "active" or prev.status == "paused") and type(prev.stages) == "table" then
+    for _, st in pairs(prev.stages) do
+      if st.status == "running" and st.bufnr then
+        runtime.stop(st.bufnr)
+        st.bufnr = nil
+      end
+    end
+  end
+
+  local run, err = state.create_run(root, goal or "", wf.name)
+  if not run then
+    notify(tostring(err), vim.log.levels.ERROR)
+    return nil, err
+  end
+  local first_def = config.stage_def(run, run.stage)
+  if not (first_def and first_def.fresh_context) then
+    ensure_artifact(run.stage, root, run.goal, run)
+  end
   state.save(run)
 
   if opts.launch ~= false then
-    M.run_stage("plan", { root = root, dry_run = opts.dry_run })
+    M.run_stage(run.stage, { root = root, dry_run = opts.dry_run })
   end
   if opts.open_panel then
     require("agent-powers.ui").open(root)
   end
-  return run
+  return run, nil
+end
+
+---Interactive picker to choose a workflow preset/custom template and start a run.
+---@param opts? { root?: string, goal?: string, open_panel?: boolean }
+function M.pick_and_start(opts)
+  opts = opts or {}
+  local list = M.workflows()
+  vim.ui.select(list, {
+    prompt = "Select workflow:",
+    format_item = function(wf)
+      local chain = table.concat(wf.stages, " -> ")
+      if wf.description ~= "" then
+        return ("%s  (%s) — %s"):format(wf.name, chain, wf.description)
+      end
+      return ("%s  (%s)"):format(wf.name, chain)
+    end,
+  }, function(choice)
+    if not choice then
+      return
+    end
+    local function launch_with(goal_str)
+      M.start(goal_str, {
+        root = opts.root,
+        workflow = choice.name,
+        open_panel = opts.open_panel ~= false,
+      })
+    end
+    if opts.goal and opts.goal ~= "" then
+      launch_with(opts.goal)
+    else
+      vim.ui.input({ prompt = ("Workflow [%s] goal: "):format(choice.name) }, function(input)
+        if input ~= nil then
+          launch_with(input)
+        end
+      end)
+    end
+  end)
 end
 
 ---Resume a paused workflow explicitly (never auto-reactivates done or aborted runs).
@@ -199,22 +365,28 @@ function M.resume(opts)
   return run, nil
 end
 
-local function stage_index(stage)
-  for i, s in ipairs(config.STAGES) do
-    if s == stage then
-      return i
+local function find_avoid_profile(run, def)
+  local avoid_role = def and def.avoid_role
+  if not avoid_role then
+    return nil
+  end
+  for _, d in ipairs(config.resolve_stages(run)) do
+    if d.role == avoid_role then
+      local st = run.stages and run.stages[d.name]
+      if st and st.profile then
+        return st.profile
+      end
     end
   end
   return nil
 end
 
 ---Run or retry the current active stage in a workflow.
----Enforces:
----  1. Rejects terminal (done/aborted) and paused runs
----  2. Strictly enforces stage == run.stage and all preceding stages == approved (no skipping gates!)
----  3. Rejects duplicate spawn while stage is already running unless retry=true (which stops old job first)
+---For `fresh_context = true` audit stages, every launch (or `opts.new_round = true`) captures a new codebase
+---snapshot, increments the audit round counter, creates a dedicated `audit-round-N.md`, and spawns a
+---brand-new zero-history Agent session.
 ---@param stage? string
----@param opts? { root?: string, profile?: string, dry_run?: boolean, retry?: boolean }
+---@param opts? { root?: string, profile?: string, angle?: string, dry_run?: boolean, retry?: boolean, new_round?: boolean }
 ---@return boolean ok, string|nil err
 function M.run_stage(stage, opts)
   opts = opts or {}
@@ -238,21 +410,22 @@ function M.run_stage(stage, opts)
   end
 
   stage = (stage and stage ~= "") and stage or run.stage
-  local target_idx = stage_index(stage)
-  if not target_idx then
-    local msg = "invalid stage: " .. tostring(stage) .. " (expected plan/implement/review/verify)"
+  local order = config.stage_names(run)
+  local def, target_idx = config.stage_def(run, stage)
+  if not def or not target_idx then
+    local msg = ("invalid stage: %s (expected %s)"):format(tostring(stage), table.concat(order, "/"))
     notify(msg, vim.log.levels.ERROR)
     return false, msg
   end
 
-  -- Enforce strict stage order: cannot jump ahead of run.stage or skip unapproved predecessors
+  -- Enforce strict linear order: cannot jump ahead of run.stage or skip unapproved predecessors
   if stage ~= run.stage then
     local msg = ("stage order violation: current stage is '%s', cannot jump directly to '%s'"):format(run.stage, stage)
     notify(msg, vim.log.levels.WARN)
     return false, msg
   end
   for i = 1, target_idx - 1 do
-    local prev_stage = config.STAGES[i]
+    local prev_stage = order[i]
     local prev_st = run.stages[prev_stage]
     if not prev_st or prev_st.status ~= "approved" then
       local msg = ("gate violation: predecessor stage '%s' is '%s' (must be 'approved' before '%s')"):format(
@@ -266,30 +439,30 @@ function M.run_stage(stage, opts)
   end
 
   local st = run.stages[stage]
+  local allow_relaunch = opts.retry or (opts.new_round and def.repeatable)
   if st.status == "running" then
-    if not opts.retry then
+    if not allow_relaunch then
       local msg = ("stage '%s' is already running (pass retry=true or :AgentPowersRun! to restart it)"):format(stage)
       notify(msg, vim.log.levels.WARN)
       return false, msg
     end
-    -- Explicit retry: stop old running process before spawning a replacement
     if st.bufnr then
       runtime.stop(st.bufnr)
       st.bufnr = nil
     end
-  elseif (st.status == "approved" or st.status == "awaiting_approval") and not opts.retry then
-    local msg = ("stage '%s' is already '%s' (pass retry=true or approve the gate instead)"):format(stage, st.status)
+  elseif (st.status == "approved" or st.status == "awaiting_approval") and not allow_relaunch then
+    local msg = ("stage '%s' is already '%s' (pass retry=true, :AgentPowersAudit for a new round, or approve the gate)"):format(stage, st.status)
     notify(msg, vim.log.levels.WARN)
     return false, msg
   end
 
-  local role = config.STAGE_ROLE[stage]
-  local coder_profile = run.stages.implement and run.stages.implement.profile
+  local role = def.role
+  local avoid_profile = find_avoid_profile(run, def)
   local profile, prof_note
   if opts.profile then
     profile = opts.profile
   else
-    profile, prof_note = runtime.resolve_profile(role, stage == "review" and coder_profile or nil)
+    profile, prof_note = runtime.resolve_profile(role, avoid_profile)
   end
 
   if not profile and not opts.dry_run then
@@ -304,7 +477,24 @@ function M.run_stage(stage, opts)
     notify(prof_note, vim.log.levels.WARN)
   end
 
-  ensure_artifact(stage, run.root, run.goal)
+  local round_num = st.round or 0
+  local snapshot = nil
+  local angle = nil
+  if def.fresh_context then
+    round_num = round_num + 1
+    snapshot = runtime.capture_snapshot(run.root)
+    angle = (type(opts.angle) == "string" and opts.angle ~= "") and opts.angle or (config.options.default_audit_angle or "all")
+    st.round = round_num
+    st.snapshot = snapshot
+    st.angle = angle
+  end
+
+  local artifact_file = ensure_artifact(stage, run.root, run.goal, run, {
+    round = round_num > 0 and round_num or 1,
+    snapshot = snapshot,
+    angle = angle,
+    profile = profile,
+  })
 
   run.stage = stage
   st.profile = profile
@@ -312,8 +502,26 @@ function M.run_stage(stage, opts)
   st.finished_at = nil
   st.note = prof_note
 
+  local function record_audit_round(status_val)
+    if not def.fresh_context then
+      return
+    end
+    run.audit_rounds = run.audit_rounds or {}
+    run.audit_rounds[#run.audit_rounds + 1] = {
+      round = round_num,
+      stage = stage,
+      profile = profile,
+      angle = angle,
+      snapshot = snapshot,
+      artifact = artifact_file,
+      started_at = st.started_at,
+      status = status_val,
+    }
+  end
+
   if opts.dry_run then
     st.status = "running"
+    record_audit_round("running")
     state.save(run)
     return true, nil
   end
@@ -330,6 +538,7 @@ function M.run_stage(stage, opts)
   if not bufnr then
     st.status = "needs_attention"
     st.note = err
+    record_audit_round("needs_attention")
     state.save(run)
     notify(("stage '%s' could not start (%s) — human takeover ready"):format(stage, tostring(err)), vim.log.levels.WARN)
     return false, err
@@ -337,9 +546,106 @@ function M.run_stage(stage, opts)
 
   st.status = "running"
   st.bufnr = bufnr
+  record_audit_round("running")
   state.save(run)
-  notify(("stage '%s' running with %s@%d"):format(stage, tostring(profile), bufnr))
+  if def.fresh_context then
+    notify(("fresh-context audit round #%d (%s, snapshot %s) running with %s@%d"):format(
+      round_num,
+      tostring(angle),
+      tostring(snapshot),
+      tostring(profile),
+      bufnr
+    ))
+  else
+    notify(("stage '%s' running with %s@%d"):format(stage, tostring(profile), bufnr))
+  end
   return true, nil
+end
+
+---Launch a brand-new Fresh-Context Audit round for the current audit stage (zero prior context, new snapshot & round artifact).
+---@param opts? { root?: string, angle?: string, profile?: string, dry_run?: boolean }
+---@return boolean ok, string|nil err
+function M.audit_round(opts)
+  opts = opts or {}
+  local root = opts.root or state.project_root()
+  local run = state.get(root)
+  if not run or run.status ~= "active" then
+    local msg = "no active workflow run (start one with :AgentPowersStart or :AgentPowersWorkflow audit)"
+    notify(msg, vim.log.levels.WARN)
+    return false, msg
+  end
+  local def = config.stage_def(run, run.stage)
+  if not (def and def.fresh_context) then
+    local msg = ("current stage '%s' is not a fresh-context audit stage"):format(tostring(run.stage))
+    notify(msg, vim.log.levels.WARN)
+    return false, msg
+  end
+  return M.run_stage(run.stage, {
+    root = root,
+    angle = opts.angle,
+    profile = opts.profile,
+    dry_run = opts.dry_run,
+    new_round = true,
+  })
+end
+
+---Return from an audit stage back to the implementation/fix stage to address verified findings,
+---preserving all prior audit round history so the next audit round checks convergence on the new snapshot.
+---@param opts? { root?: string, auto_run?: boolean, dry_run?: boolean }
+---@return table|nil run, string|nil err
+function M.rework(opts)
+  opts = opts or {}
+  local root = opts.root or state.project_root()
+  local run = state.get(root)
+  if not run or run.status ~= "active" then
+    local msg = "no active workflow run to rework"
+    notify(msg, vim.log.levels.WARN)
+    return nil, msg
+  end
+  local def = config.stage_def(run, run.stage)
+  local target_stage = def and def.rework_stage
+  if not target_stage or not run.stages[target_stage] then
+    local msg = ("stage '%s' does not declare a rework_stage"):format(tostring(run.stage))
+    notify(msg, vim.log.levels.WARN)
+    return nil, msg
+  end
+
+  local cur_st = run.stages[run.stage]
+  if cur_st and cur_st.status == "running" and cur_st.bufnr then
+    runtime.stop(cur_st.bufnr)
+    cur_st.bufnr = nil
+  end
+  if cur_st then
+    cur_st.status = "pending"
+    cur_st.note = "findings sent back to " .. target_stage
+  end
+
+  local target_st = run.stages[target_stage]
+  target_st.status = "pending"
+  target_st.bufnr = nil
+  target_st.note = "rework pass #" .. tostring((run.rework_count or 0) + 1)
+  run.rework_count = (run.rework_count or 0) + 1
+  run.stage = target_stage
+  state.save(run)
+  notify(("returning to '%s' to fix audit findings (rework #%d)"):format(target_stage, run.rework_count))
+
+  if opts.auto_run then
+    M.run_stage(target_stage, { root = root, dry_run = opts.dry_run })
+  end
+  return run, nil
+end
+
+local function update_latest_audit_status(run, stage_name, new_status)
+  if type(run.audit_rounds) ~= "table" or #run.audit_rounds == 0 then
+    return
+  end
+  for i = #run.audit_rounds, 1, -1 do
+    local entry = run.audit_rounds[i]
+    if entry.stage == stage_name then
+      entry.status = new_status
+      return
+    end
+  end
 end
 
 ---Mark the current running (or needs_attention) stage ready for human approval gate.
@@ -363,12 +669,13 @@ function M.mark_ready(opts)
   st.status = "awaiting_approval"
   st.finished_at = os.time()
   st.note = opts.note
+  update_latest_audit_status(run, run.stage, "awaiting_approval")
   state.save(run)
   return true, nil
 end
 
 ---Human-in-the-loop gate: approve current stage and advance to the next stage.
----Strictly enforces run.status == "active" and stage.status == "awaiting_approval" when require_approval=true.
+---Strictly enforces run.status == "active" and stage.status == "awaiting_approval" when gated.
 ---@param opts? { root?: string, auto_run?: boolean, dry_run?: boolean, force?: boolean }
 ---@return table|nil run, string|nil err
 function M.approve(opts)
@@ -388,25 +695,35 @@ function M.approve(opts)
 
   local cur = run.stage
   local st = run.stages[cur]
-  if config.options.require_approval and not opts.force then
-    if not st or st.status ~= "awaiting_approval" then
-      local msg = ("gate blocked: stage '%s' is '%s' (must be 'awaiting_approval' before approval; run :AgentPowersMarkReady or wait for stage completion)"):format(
-        cur,
-        tostring(st and st.status)
-      )
-      notify(msg, vim.log.levels.WARN)
-      return nil, msg
-    end
+  local def = config.stage_def(run, cur)
+  local require_gate = config.options.require_approval and not (def and def.gate == false)
+
+  -- Never allow approving an unexecuted 'pending' stage (even with gate=false or force=true)
+  if not st or st.status == "pending" then
+    local msg = ("gate blocked: stage '%s' is 'pending' (run the stage before approving)"):format(cur)
+    notify(msg, vim.log.levels.WARN)
+    return nil, msg
+  end
+  if require_gate and not opts.force and st.status ~= "awaiting_approval" then
+    local msg = ("gate blocked: stage '%s' is '%s' (must be 'awaiting_approval' before approval; run :AgentPowersMarkReady or wait for stage completion)"):format(
+      cur,
+      tostring(st.status)
+    )
+    notify(msg, vim.log.levels.WARN)
+    return nil, msg
   end
 
   st.status = "approved"
   st.finished_at = os.time()
+  update_latest_audit_status(run, cur, "approved")
 
-  local nxt = config.next_stage(cur)
+  local nxt = config.next_stage(cur, run)
   if nxt == "done" then
     run.status = "done"
     state.save(run)
-    notify("workflow completed: all 4 stages approved!")
+    local count = #config.stage_names(run)
+    local rounds = type(run.audit_rounds) == "table" and #run.audit_rounds or 0
+    notify(("workflow converged & completed: all %d stages approved (%d audit round(s))!"):format(count, rounds))
     return run, nil
   end
 
@@ -515,11 +832,13 @@ local function wire_events_and_commands()
       if data.exit_code == 0 then
         st.status = "awaiting_approval"
         st.note = "agent exited cleanly — ready for human review"
+        update_latest_audit_status(run, stage_name, "awaiting_approval")
         state.save(run)
-        notify(("stage '%s' finished cleanly — review artifact and run :AgentPowersApprove"):format(stage_name))
+        notify(("stage '%s' finished cleanly — review artifact and run :AgentPowersApprove (or :AgentPowersAudit for another fresh round)"):format(stage_name))
       else
         st.status = "needs_attention"
         st.note = "agent exited with code " .. tostring(data.exit_code)
+        update_latest_audit_status(run, stage_name, "needs_attention")
         state.save(run)
         notify(
           ("stage '%s' exited with code %s — human takeover needed"):format(stage_name, tostring(data.exit_code)),
@@ -544,12 +863,17 @@ local function wire_events_and_commands()
       st.finished_at = os.time()
       st.bufnr = nil
       st.note = "agent buffer was closed/wiped before completion — human takeover needed"
+      update_latest_audit_status(run, stage_name, "needs_attention")
       state.save(run)
       notify(("stage '%s' agent buffer closed — flagged for human takeover"):format(stage_name), vim.log.levels.WARN)
     end,
   })
 
   vim.api.nvim_create_user_command("AgentPowersStart", function(cmd_opts)
+    if cmd_opts.bang then
+      M.pick_and_start({ goal = cmd_opts.args, open_panel = true })
+      return
+    end
     local goal = cmd_opts.args
     if goal == "" then
       vim.ui.input({ prompt = "Workflow goal: " }, function(input)
@@ -561,11 +885,30 @@ local function wire_events_and_commands()
       return
     end
     M.start(goal, { open_panel = true })
-  end, { nargs = "?", desc = "Start fixed Plan -> Implement -> Cross-Review -> Verify workflow" })
+  end, { bang = true, nargs = "?", desc = "Start Spec & Audit workflow (! = pick preset/custom workflow)" })
+
+  vim.api.nvim_create_user_command("AgentPowersWorkflow", function(cmd_opts)
+    local wf_name = vim.trim(cmd_opts.args or "")
+    if wf_name == "" then
+      M.pick_and_start({ open_panel = true })
+      return
+    end
+    vim.ui.input({ prompt = ("Workflow [%s] goal: "):format(wf_name) }, function(input)
+      if input ~= nil then
+        M.start(input, { workflow = wf_name, open_panel = true })
+      end
+    end)
+  end, {
+    nargs = "?",
+    complete = function()
+      return config.list_workflows()
+    end,
+    desc = "Pick or start a named linear workflow preset/template",
+  })
 
   vim.api.nvim_create_user_command("AgentPowersStatus", function()
     M.status_panel()
-  end, { desc = "Open agent-powers visual workflow panel" })
+  end, { desc = "Open agent-powers Spec & Audit workflow board" })
 
   vim.api.nvim_create_user_command("AgentPowersRun", function(cmd_opts)
     M.run_stage(cmd_opts.args ~= "" and cmd_opts.args or nil, { retry = cmd_opts.bang })
@@ -573,9 +916,29 @@ local function wire_events_and_commands()
     bang = true,
     nargs = "?",
     complete = function()
-      return config.STAGES
+      return config.stage_names(state.get())
     end,
-    desc = "Run (! = retry) a workflow stage",
+    desc = "Run (! = retry) the current workflow stage",
+  })
+
+  vim.api.nvim_create_user_command("AgentPowersAudit", function(cmd_opts)
+    local angle = vim.trim(cmd_opts.args or "")
+    M.audit_round({ angle = angle ~= "" and angle or nil })
+  end, {
+    nargs = "?",
+    complete = function()
+      local keys = vim.tbl_keys(config.AUDIT_ANGLES)
+      table.sort(keys)
+      return keys
+    end,
+    desc = "Launch a new Fresh-Context Audit round (optional focus angle)",
+  })
+
+  vim.api.nvim_create_user_command("AgentPowersRework", function(cmd_opts)
+    M.rework({ auto_run = cmd_opts.bang })
+  end, {
+    bang = true,
+    desc = "Return from audit stage to implement/fix findings (! = launch Agent immediately)",
   })
 
   vim.api.nvim_create_user_command("AgentPowersMarkReady", function()
@@ -595,7 +958,7 @@ local function wire_events_and_commands()
   end, {
     nargs = "?",
     complete = function()
-      return config.STAGES
+      return config.stage_names(state.get())
     end,
     desc = "Focus the Agent buffer for a workflow stage",
   })

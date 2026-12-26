@@ -17,40 +17,47 @@ local function render_lines(run, root)
   local ap = require("agent-powers")
   local lines = {
     "",
-    "  agent-powers  ·  Fixed Multi-Agent Workflow",
-    "  ────────────────────────────────────────────────────────────",
+    "  agent-powers  ·  Spec-Driven, Audit-Centered Workflow",
+    "  ────────────────────────────────────────────────────────────────",
     "  Project: " .. root,
   }
 
   local line_stage = {}
+  local line_artifact = {}
 
   if not run then
     lines[#lines + 1] = "  Status:  No active workflow for this project"
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "  Press [s] to start a new workflow (Plan -> Implement -> Cross-Review -> Verify)."
+    lines[#lines + 1] = "  Press [s] to start default workflow (" .. (config.options.default_workflow or "sdd") .. ") or [W] to pick a preset."
     lines[#lines + 1] = "  Press [k] to sync built-in skills · [q] to close."
-    return lines, line_stage
+    return lines, line_stage, line_artifact
   end
 
-  lines[#lines + 1] = ("  Run:     %s   Status: %s   Current: %s"):format(run.id, run.status, run.stage)
-  lines[#lines + 1] = "  Goal:    " .. (run.goal ~= "" and run.goal or "(not specified)")
+  local wf_name = run.workflow or "sdd"
+  lines[#lines + 1] = ("  Workflow: %s   Run: %s   Status: %s   Current: %s"):format(wf_name, run.id, run.status, run.stage)
+  lines[#lines + 1] = "  Goal:     " .. (run.goal ~= "" and run.goal or "(not specified)")
+  if (run.rework_count or 0) > 0 then
+    lines[#lines + 1] = ("  Rework:   %d pass(es)"):format(run.rework_count)
+  end
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "  Stages (Human-in-the-Loop gates between every stage):"
+  lines[#lines + 1] = "  Stages (Human-in-the-Loop gates; Fresh-Context Audit loops until converged):"
   lines[#lines + 1] = ""
 
-  for idx, stage in ipairs(config.STAGES) do
+  for idx, def in ipairs(config.resolve_stages(run)) do
+    local stage = def.name
     local st = run.stages[stage] or { status = "pending" }
     local icon = STATUS_ICONS[st.status] or "[ ]"
     local pointer = (run.stage == stage and run.status == "active") and "▶" or " "
-    local role = config.STAGE_ROLE[stage]
+    local role = def.role or "main"
     local prof = st.profile or "auto"
     local buf_tag = st.bufnr and ("@" .. tostring(st.bufnr)) or ""
-    local artifact = vim.fs.basename(ap.artifact_path(stage, root))
-    local row = ("  %s %d. %s %-10s  role:%-8s  agent:%-10s  artifact:%s  (%s)"):format(
+    local round_tag = (def.fresh_context and (st.round or 0) > 0) and (" #" .. tostring(st.round)) or ""
+    local artifact = vim.fs.basename(ap.artifact_path(stage, root, run))
+    local row = ("  %s %d. %s %-11s  role:%-8s  agent:%-10s  artifact:%s  (%s)"):format(
       pointer,
       idx,
       icon,
-      stage,
+      stage .. round_tag,
       role,
       prof .. buf_tag,
       artifact,
@@ -63,10 +70,31 @@ local function render_lines(run, root)
     end
   end
 
+  if type(run.audit_rounds) == "table" and #run.audit_rounds > 0 then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = ("  Fresh-Context Audit History (%d round%s):"):format(
+      #run.audit_rounds,
+      #run.audit_rounds == 1 and "" or "s"
+    )
+    for _, ar in ipairs(run.audit_rounds) do
+      local fname = vim.fs.basename(ar.artifact or "")
+      lines[#lines + 1] = ("    #%d  %-7s  agent:%-8s  focus:%-15s  snap:%-14s  %s (%s)"):format(
+        ar.round or 0,
+        ar.stage or "audit",
+        tostring(ar.profile or "auto"),
+        tostring(ar.angle or "all"),
+        tostring(ar.snapshot or "-"),
+        fname,
+        tostring(ar.status or "?")
+      )
+      line_artifact[#lines] = ar.artifact
+    end
+  end
+
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "  Actions: [r] run  [m] mark ready  [a] approve gate  [A] approve & run next"
-  lines[#lines + 1] = "           [o] artifact  [f] focus  [x] pause  [u] resume  [X] abort  [s] new  [q] close"
-  return lines, line_stage
+  lines[#lines + 1] = "  Actions: [r] run  [n] new fresh audit round  [b] rework/fix findings  [m] mark ready"
+  lines[#lines + 1] = "           [a] approve gate  [A] approve & run next  [o] artifact  [f] focus  [x/u/X] pause/resume/abort  [W] workflow  [q] close"
+  return lines, line_stage, line_artifact
 end
 
 ---Open or reuse the visual workflow panel.
@@ -110,6 +138,7 @@ function M.open(root)
   vim.wo[win].wrap = false
 
   local line_stage = {}
+  local line_artifact = {}
   local run = state.get(root)
   local function redraw()
     if not vim.api.nvim_buf_is_valid(buf) then
@@ -117,7 +146,7 @@ function M.open(root)
     end
     run = state.get(root)
     local lines
-    lines, line_stage = render_lines(run, root)
+    lines, line_stage, line_artifact = render_lines(run, root)
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
@@ -132,7 +161,16 @@ function M.open(root)
 
   local function selected_stage()
     local lnum = vim.api.nvim_win_get_cursor(0)[1]
-    return line_stage[lnum] or (run and run.stage) or "plan"
+    return line_stage[lnum] or (run and run.stage) or "spec"
+  end
+
+  local function open_selected_artifact()
+    local lnum = vim.api.nvim_win_get_cursor(0)[1]
+    if line_artifact[lnum] and vim.fn.filereadable(line_artifact[lnum]) == 1 then
+      vim.cmd.edit(vim.fn.fnameescape(line_artifact[lnum]))
+      return
+    end
+    ap.open_artifact(selected_stage(), root)
   end
 
   local bopts = { buffer = buf, silent = true, nowait = true }
@@ -158,9 +196,20 @@ function M.open(root)
     end
     prompt_new()
   end, bopts)
+  vim.keymap.set("n", "W", function()
+    ap.pick_and_start({ root = root, open_panel = true })
+  end, bopts)
   vim.keymap.set("n", "r", function()
     -- Always run the current active stage (never allow skipping ahead to future rows)
     ap.run_stage(nil, { root = root })
+    redraw()
+  end, bopts)
+  vim.keymap.set("n", "n", function()
+    ap.audit_round({ root = root })
+    redraw()
+  end, bopts)
+  vim.keymap.set("n", "b", function()
+    ap.rework({ root = root, auto_run = false })
     redraw()
   end, bopts)
   vim.keymap.set("n", "m", function()
@@ -175,15 +224,9 @@ function M.open(root)
     ap.approve({ root = root, auto_run = true })
     redraw()
   end, bopts)
-  vim.keymap.set("n", "o", function()
-    ap.open_artifact(selected_stage(), root)
-  end, bopts)
-  vim.keymap.set("n", "<CR>", function()
-    ap.open_artifact(selected_stage(), root)
-  end, bopts)
-  vim.keymap.set("n", "<2-LeftMouse>", function()
-    ap.open_artifact(selected_stage(), root)
-  end, bopts)
+  vim.keymap.set("n", "o", open_selected_artifact, bopts)
+  vim.keymap.set("n", "<CR>", open_selected_artifact, bopts)
+  vim.keymap.set("n", "<2-LeftMouse>", open_selected_artifact, bopts)
   vim.keymap.set("n", "f", function()
     ap.focus(selected_stage(), root)
   end, bopts)

@@ -23,17 +23,25 @@ function M.check()
   end
 
   health.start("Workflow Role Mapping")
-  local coder = runtime.resolve_profile("coder")
-  for _, stage in ipairs(config.STAGES) do
-    local role = config.STAGE_ROLE[stage]
-    local prof = runtime.resolve_profile(role, stage == "review" and coder or nil)
-    health.info(("%-10s (%-8s) -> %s"):format(stage, role, tostring(prof or "none")))
+  local active_run = state.get()
+  local wf_label = (active_run and active_run.workflow) or config.options.default_workflow or "sdd"
+  health.info("Available workflows: " .. table.concat(config.list_workflows(), ", ") .. " (inspecting: " .. wf_label .. ")")
+  local defs = config.resolve_stages(active_run or wf_label)
+  local role_profiles = {}
+  for _, def in ipairs(defs) do
+    local avoid_prof = def.avoid_role and role_profiles[def.avoid_role] or nil
+    local prof = runtime.resolve_profile(def.role, avoid_prof)
+    if prof and not role_profiles[def.role] then
+      role_profiles[def.role] = prof
+    end
+    health.info(("%-10s (%-8s) -> %s"):format(def.name, def.role, tostring(prof or "none")))
   end
-  local reviewer = runtime.resolve_profile("reviewer", coder)
-  if coder and reviewer and coder ~= reviewer then
-    health.ok(("Heterogeneous cross-review active (%s implements, %s reviews)"):format(coder, reviewer))
+  local main_prof = role_profiles.main or runtime.resolve_profile("main")
+  local auditor_prof = role_profiles.auditor or runtime.resolve_profile("auditor", main_prof)
+  if main_prof and auditor_prof and main_prof ~= auditor_prof then
+    health.ok(("Heterogeneous fresh-context audit active (%s implements, %s audits)"):format(main_prof, auditor_prof))
   else
-    health.info("Single-profile mode (install a second CLI Agent or configure roles.reviewer for cross-model review)")
+    health.info("Single-profile mode (fresh-context audit spawns a clean isolated session; install a second CLI for cross-model auditing)")
   end
 
   health.start("Built-in Skills")
