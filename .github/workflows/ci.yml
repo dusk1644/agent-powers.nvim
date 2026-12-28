@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        neovim: [v0.13.0, stable]
 
     runs-on: ${{ matrix.os }}
 
@@ -23,17 +24,20 @@ jobs:
       - name: Checkout sibling agent-buffer.nvim
         uses: actions/checkout@v4
         with:
-          repository: pyman666/agent-buffer.nvim
+          repository: dusk1644/agent-buffer.nvim
           path: agent-buffer.nvim
 
-      - name: Setup Neovim 0.13
+      - name: Setup Neovim
         uses: rhysd/action-setup-vim@v1
         with:
           neovim: true
-          version: v0.13.0
+          version: ${{ matrix.neovim }}
 
       - name: Run headless tests
         shell: bash
         run: |
           nvim --version
-          nvim --headless -u NONE -l agent-powers.nvim/tests/workflow.lua
+          for t in workflow contracts; do
+            echo "=== Running agent-powers.nvim/tests/${t}.lua ==="
+            nvim --headless -u NONE -l "agent-powers.nvim/tests/${t}.lua"
+          done
