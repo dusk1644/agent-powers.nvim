@@ -1,0 +1,98 @@
+*agent-powers.txt*  *agent-powers*  SDD, Fresh-Context Audit & LLM Wiki workflows for Neovim
+
+==============================================================================
+CONTENTS                                               *agent-powers-contents*
+
+  1. Introduction ....................................... |agent-powers-intro|
+  2. Workflows ...................................... |agent-powers-workflows|
+  3. Commands ........................................ |agent-powers-commands|
+  4. Configuration ..................................... |agent-powers-config|
+
+==============================================================================
+1. INTRODUCTION                                           *agent-powers-intro*
+
+`agent-powers.nvim` is a lightweight Spec & Audit workflow toolkit for Neovim
+0.13+ built strictly on top of `agent-buffer.nvim`'s public runtime API.
+
+Core loop:
+  Specify deeply -> Implement continuously -> Audit independently
+
+Run `:checkhealth agent-powers` to inspect runtime availability, resolved CLI
+roles, custom workflows, and synced built-in skills.
+
+==============================================================================
+2. WORKFLOWS                                          *agent-powers-workflows*
+
+Built-in linear presets:
+
+  `sdd` (default)   `spec -> implement -> audit`
+                    Maintains multi-dimensional project truth docs, implements
+                    with one continuous `main` Agent, and runs repeatable
+                    zero-history Blind Full Project Audits (`audit-round-N.md`)
+                    with rework loops until risk converges.
+
+  `audit`           `audit -> fix -> reaudit`
+                    Standalone blind full-project audit and remediation loop
+                    for existing codebases.
+
+  `wiki`            `ingest -> query -> lint`
+                    Compounding LLM Wiki workflow for personal Vim-as-Obsidian
+                    notes vaults or project knowledge bases replacing stateless
+                    RAG (`raw/` immutable -> `wiki/` + `wiki/index.md` /
+                    `wiki/log.md` -> fresh-context blind read-only lint).
+
+Custom linear workflows can be declared via `setup({ workflows = { ... } })`.
+
+==============================================================================
+3. COMMANDS                                            *agent-powers-commands*
+
+  :AgentPowersStart[!] [goal]        Start default workflow (`!` opens picker)
+  :AgentPowersWorkflow [name] [goal] Pick or launch a named linear workflow
+  :AgentPowersStatus                 Open visual Spec & Audit status board
+  :AgentPowersRun[!]                 Run current stage (`!` forces fresh spawn)
+  :AgentPowersAudit [angle]          Launch a new Fresh-Context Audit round
+  :AgentPowersRework[!]              Send findings back to implement/fix
+                                     (`!` launches Agent immediately)
+  :AgentPowersMarkReady[!] [note]    Verify evidence and open human gate
+                                     (`!` records an explicit forced override)
+  :AgentPowersApprove[!]             Approve human gate (`!` launches next)
+  :AgentPowersFocus [stage]          Focus Agent buffer for stage
+  :AgentPowersStop[!]                Pause (`!` abort) for human takeover
+  :AgentPowersResume                 Resume a paused workflow
+  :AgentPowersSyncSkills[!] [scope]  Sync built-in `SKILL.md` files (`all`,
+                                     `agents`, `claude`, `project`; `!` backs
+                                     up and overwrites modified conflicts)
+
+==============================================================================
+4. CONFIGURATION                                         *agent-powers-config*
+
+  require("agent-powers").setup({
+    default_workflow = "sdd",
+    default_audit_angle = "full",
+    audit_storage = "state", -- "state" (isolated outside repo) or "project"
+    docs = nil,             -- nil = auto-discover Markdown truth docs
+    exclude_docs = {},
+    max_docs = 20,
+    max_doc_bytes = 65536,
+    audit_brief = "...",
+    roles = { main = nil, auditor = nil },
+    artifacts = {
+      spec = "spec.md",
+      audit = "audit-round-{round}.md",
+      wiki_log = "wiki/log.md",
+      wiki_index = "wiki/index.md",
+    },
+    require_approval = true,
+    workflows = {},
+  })
+
+Workflow state is persisted per project root under
+`stdpath("state")/agent-powers/runs/<hash>.json` (atomic temp+rename writes
+with optimistic revision checks that reject stale cross-instance saves), and
+fresh-context audit reports default to
+`stdpath("state")/agent-powers/audits/<hash>/` so user Git repositories stay
+clean and blind auditors cannot read prior rounds from the working tree.
+Working-tree snapshots come from Git: outside Git repositories no snapshot is
+recorded (`nogit`) and change detection is skipped.
+
+vim:tw=78:ts=8:ft=help:norl:
