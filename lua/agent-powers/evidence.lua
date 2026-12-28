@@ -5,6 +5,12 @@ local docs = require("agent-powers.docs")
 
 local M = {}
 
+-- Explains exactly which parts of a seeded artifact count as evidence, so a blocked gate
+-- tells the user what to write instead of only that a hash did not change.
+local AUDIT_TEMPLATE_HINT =
+  "write findings under sections 1-3 and fill the `## Convergence Assessment` values; seeded `## Snapshot & Scope` metadata and unticked template lines do not count"
+local STAGE_TEMPLATE_HINT = "replace the seeded template lines with real stage output"
+
 ---Compute a content hash of a file on disk (nil if missing/unreadable).
 ---@param path string
 ---@return string|nil
@@ -114,11 +120,12 @@ function M.verify_stage_evidence(run, stage, opts)
     if not cur_hash then
       return false, ("artifact `%s` could not be read"):format(fname)
     end
+    local hint = is_audit and AUDIT_TEMPLATE_HINT or STAGE_TEMPLATE_HINT
     if body_count == 0 then
-      return false, ("artifact `%s` contains only headings, blanks, or template placeholders"):format(fname)
+      return false, ("artifact `%s` contains only headings, blanks, or untouched template text - %s"):format(fname, hint)
     end
     if st.artifact_baseline_hash and cur_hash == st.artifact_baseline_hash then
-      return false, ("artifact `%s` has no substantive changes since stage launch"):format(fname)
+      return false, ("artifact `%s` has no substantive changes since stage launch - %s"):format(fname, hint)
     end
     return true, nil
   end

@@ -1,5 +1,6 @@
 -- Built-in Skill discovery and safe sync (never silently overwrites user-modified SKILL.md).
 
+local paths = require("agent-powers.paths")
 local state = require("agent-powers.state")
 
 local M = {}
@@ -23,18 +24,8 @@ local write_atomic = state.write_file_atomic
 ---Resolve the root directory of agent-powers.nvim.
 ---@return string
 function M.plugin_root()
-  local source = debug.getinfo(1, "S").source
-  if source:sub(1, 1) == "@" then
-    local raw = vim.fn.fnamemodify(source:sub(2), ":p")
-    local uv = vim.uv or vim.loop
-    local real = (uv and type(uv.fs_realpath) == "function") and uv.fs_realpath(raw) or nil
-    local file = normalize(real or raw)
-    local root = file:match("^(.*)/lua/agent%-powers/skills%.lua$")
-    if root then
-      return root
-    end
-  end
-  return normalize(vim.fn.getcwd())
+  return paths.plugin_root_from_source(debug.getinfo(1, "S").source, "lua/agent-powers/skills.lua")
+    or normalize(vim.fn.getcwd())
 end
 
 ---List built-in skills shipped with agent-powers.nvim.

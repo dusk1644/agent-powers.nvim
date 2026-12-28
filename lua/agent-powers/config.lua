@@ -1,3 +1,5 @@
+local presets = require("agent-powers.presets")
+
 local M = {}
 
 local FULL_AUDIT_ANGLE = "Full Project Audit across 3 layers: (1) Product Direction (right thing, boundaries, justified complexity), (2) Architecture & Structure (module responsibilities, coupling, monoliths, maintainability), (3) Simplicity, Consistency & Implementation Quality (mature reuse, doc-vs-code alignment, reliability, tests)"
@@ -12,17 +14,18 @@ M.AUDIT_ANGLES = {
   security = "Security & safety: permissions, path traversal, destructive writes, and credential handling",
 }
 
+-- Product truth and engineering-constraint docs auto-discovered for prompts.
+-- Planning scratch files (e.g. plan.md, roadmap.md) and audit logs are deliberately absent:
+-- they are process artifacts, not project truth, and would anchor blind audits on in-flight work.
 M.DEFAULT_DOC_CANDIDATES = {
   "README.md",
   "product.md",
   "spec.md",
-  "plan.md",
   "AGENTS.md",
   "agents.md",
   "checklist.md",
   "architecture.md",
   "conventions.md",
-  "roadmap.md",
   "schema.md",
   "wiki/schema.md",
   "wiki/index.md",
@@ -32,189 +35,9 @@ M.DEFAULT_DOC_CANDIDATES = {
   ".avim/checklist.md",
   ".avim/architecture.md",
   ".avim/conventions.md",
-  ".avim/roadmap.md",
 }
 
-local function build_blind_audit_prompt(role_line, scope_line, close_line)
-  return role_line .. "\n"
-    .. "Blind Fresh-Context Hygiene: you have zero prior conversation history by design. Base your judgment strictly on the current repository code, runnable tests, and the listed project truth docs (including `decisions/*.md` for formally settled trade-offs). Do NOT read or anchor on prior audit reports (`audit-round-*.md`, `audit-log.md`, `audit-plan.md`), and do NOT rely on cross-session memory.\n"
-    .. scope_line .. "\n"
-    .. "Project truth docs to read: {docs}\n"
-    .. "Audit brief: {audit_brief}\n"
-    .. "Focus: {angle_desc}\n"
-    .. "Conduct a holistic Full Project Audit (NOT a line-by-line hunk review) covering three observation layers (spanning Correctness, Architecture, Simplicity, Product Truth, and UX/DX — leave any clean area empty; never invent findings to pad sections):\n"
-    .. "1. Product Direction — are we building the right thing, honoring positioning, boundaries, UX/DX coherence, and restraint?\n"
-    .. "2. Architecture & Structure — are responsibilities clean, modules readable, abstractions justified, and free of defensive patch accumulation from earlier fixes?\n"
-    .. "3. Simplicity, Consistency & Implementation Quality — doc-vs-code Product Truth, real bugs on realistic user paths, reliability, and tests.\n"
-    .. "Stay pragmatic and material (the cure must never be worse than the disease): do NOT hunt for hyper-obscure theoretical edge cases or contrived scenarios whose fix would require heavy defensive code that introduces more complexity and new bug surface than the real-world risk justifies, and do NOT refactor merely to reduce line counts.\n"
-    .. "STRICTLY READ-ONLY: do NOT modify repository code.\n"
-    .. close_line
-end
-
-local function build_implementation_prompt(role_line, source_line, triage_prefix, close_line)
-  return role_line .. "\n"
-    .. "Project truth docs: {docs}\n"
-    .. source_line .. "\n"
-    .. triage_prefix .. " triage EVERY finding against product philosophy into one of four buckets and record a concise Markdown triage table (`Finding | Bucket | Resolution | Verification`):\n"
-    .. "  (1) Structural fix / simplification  (2) Minimal local bugfix  (3) De-scope / make promise honest instead of piling on defensive code whose complexity and new bug surface outweigh the real risk (Complexity Must Pay Rent)  (4) Reject with proof (false positive, theoretical over-engineering, or harms differentiation; record lasting architectural trade-offs in `decisions/*.md` or architecture truth docs so future blind audits treat them as settled project truth).\n"
-    .. "Apply the accepted changes cleanly, run the relevant automated tests (covering default/nil-argument fallback paths, not only explicit-argument calls), and perform a brief Pre-Gate Self-Audit on your own `git diff`:\n"
-    .. "  - Sweep the entire repository for stale callers whenever renaming, moving, or removing any symbol or module.\n"
-    .. "  - Check Truth Loop across code, docs, prompts, and user-facing messages.\n"
-    .. "  - Verify every added layer of complexity earns its cost.\n"
-    .. close_line
-end
-
-M.build_blind_audit_prompt = build_blind_audit_prompt
-
-M.PRESETS = {
-  sdd = {
-    description = "Specify deeply -> Implement continuously -> Audit independently (Blind Full Audit)",
-    stages = {
-      {
-        name = "spec",
-        role = "main",
-        artifact_key = "spec",
-        evidence = "artifact",
-        prompt = "You are running the SDD Project Knowledge & Specification stage in `{root}`.\n"
-          .. "Goal: {goal}\n"
-          .. "Existing project truth docs: {docs}\n"
-          .. "1. Inspect the existing codebase, tests, and truth docs first.\n"
-          .. "2. Surface ambiguities, trade-offs, and architectural boundaries; ask concise, high-signal questions if anything is unclear.\n"
-          .. "3. Update the relevant project truth docs (primary spec `{artifact}`, plus `AGENTS.md` / `checklist.md` / `architecture.md` / `README.md` as scope warrants): spec defines product intent, non-goals, and constraints; checklist defines verifiable completion criteria.\n"
-          .. "Do NOT edit production code during this stage. Stop after updating docs and wait for explicit human approval.",
-      },
-      {
-        name = "implement",
-        role = "main",
-        artifact_key = "spec",
-        evidence = "code_or_artifact",
-        prompt = build_implementation_prompt(
-          "You are the continuous Implementation Agent in `{root}`.\nGoal: {goal}",
-          "Read the approved specification in `{artifact}`{feedback_clause}.",
-          "If addressing rework findings,",
-          "Report modified files, triage decisions (if rework), self-audit checks, and exact test results when finished."
-        ),
-      },
-      {
-        name = "audit",
-        role = "auditor",
-        artifact_key = "audit",
-        evidence = "artifact",
-        avoid_role = "main",
-        fresh_context = true,
-        repeatable = true,
-        rework_stage = "implement",
-        prompt = build_blind_audit_prompt(
-          "You are an independent Fresh-Context Full Auditor (Round #{round}, Snapshot `{snapshot}`) for `{root}`.",
-          "Goal / Context: {goal}",
-          "Write only concrete, evidence-backed findings (severity, file:line, evidence, project-level impact, recommended direction, expected benefits/costs/risks) into `{artifact}`, and close with your honest assessment of remaining risk and test coverage."
-        ),
-      },
-    },
-  },
-  audit = {
-    description = "Independent Blind Full Audit: Audit -> Fix -> Fresh-Context Re-Audit",
-    stages = {
-      {
-        name = "audit",
-        role = "auditor",
-        artifact_key = "audit",
-        evidence = "artifact",
-        avoid_role = "main",
-        fresh_context = true,
-        repeatable = true,
-        prompt = build_blind_audit_prompt(
-          "You are an independent Fresh-Context Full Auditor (Round #{round}, Snapshot `{snapshot}`) for `{root}`.",
-          "Scope / Goal: {goal}",
-          "Write only concrete, evidence-backed findings (severity, file:line, evidence, project-level impact, recommended direction, expected benefits/costs/risks) into `{artifact}`."
-        ),
-      },
-      {
-        name = "fix",
-        role = "main",
-        artifact_key = "audit",
-        evidence = "code_or_artifact",
-        prompt = build_implementation_prompt(
-          "You are the Implementation Agent in `{root}`.",
-          "Review the verified findings in `{feedback_artifact}` (goal: {goal}).",
-          "Before coding,",
-          "Add focused regression tests when appropriate, and summarize triage decisions, modified files, self-audit findings, and exact test results."
-        ),
-      },
-      {
-        name = "reaudit",
-        role = "auditor",
-        artifact_key = "audit",
-        evidence = "artifact",
-        avoid_role = "main",
-        fresh_context = true,
-        repeatable = true,
-        rework_stage = "fix",
-        prompt = build_blind_audit_prompt(
-          "You are a brand-new Fresh-Context Full Auditor (Round #{round}, Snapshot `{snapshot}`) for `{root}`.",
-          "Goal / Context: {goal}",
-          "Write evidence-backed findings (including regressions or remaining structural weaknesses) and your honest risk assessment into `{artifact}`."
-        ),
-      },
-    },
-  },
-  wiki = {
-    description = "Compounding LLM Wiki: Ingest (raw -> wiki) -> Query & Synthesize -> Blind Lint",
-    stages = {
-      {
-        name = "ingest",
-        role = "main",
-        artifact_key = "wiki_log",
-        evidence = "code_or_artifact",
-        prompt = "You are the continuous LLM Wiki Maintainer in `{root}`.\n"
-          .. "Goal: {goal}\n"
-          .. "Vault schema & truth docs: {docs}\n"
-          .. "Read existing vault conventions and `wiki/index.md` first{feedback_clause}.\n"
-          .. "1. Treat `raw/` as STRICTLY IMMUTABLE (read-only ground truth — NEVER edit or delete files in `raw/`). Initialize `raw/` and `wiki/` (`wiki/sources/`, `wiki/entities/`, `wiki/concepts/`, `wiki/synthesis/` unless vault schema defines another layout) if missing.\n"
-          .. "2. Follow two-step source-grounded ingest for the target raw source(s) (or verified lint rework findings): first extract verifiable claims and explicit citations back to `raw/`, then create or update cross-linked Markdown pages across `wiki/` with bi-directional links (`[label](../concepts/topic.md)` for native Vim `gf` + Obsidian, or `[[wikilinks]]` if the vault schema specifies).\n"
-          .. "3. Update `wiki/index.md` so every wiki page has a crisp one-line summary for index-routed retrieval (no vector RAG needed).\n"
-          .. "4. Append a chronological entry (`## [YYYY-MM-DD] ingest | <subject>`) to `{artifact}`.\n"
-          .. "Summarize ingested sources, updated/created wiki pages, cross-links added, and any detected contradictions.",
-      },
-      {
-        name = "query",
-        role = "main",
-        artifact_key = "wiki_index",
-        evidence = "code_or_artifact",
-        prompt = "You are the continuous LLM Wiki Synthesizer in `{root}`.\n"
-          .. "Goal / Question: {goal}\n"
-          .. "Vault schema & truth docs: {docs}\n"
-          .. "1. Read `{artifact}` (`wiki/index.md`) first as the master routing table, then follow links across `wiki/` pages (consult `raw/` only to verify exact quotes or citations).\n"
-          .. "2. Synthesize a clear, source-cited answer, comparison, or analysis for the goal above.\n"
-          .. "3. File durable high-value synthesis back into `wiki/synthesis/` (or the vault schema's designated folder) as a cross-linked Markdown page so knowledge compounds instead of disappearing in chat history, refresh `{artifact}`, and append `## [YYYY-MM-DD] query | <subject>` to `wiki/log.md`.\n"
-          .. "Never edit files in `raw/`. Report cited pages and any newly filed synthesis pages.",
-      },
-      {
-        name = "lint",
-        role = "auditor",
-        artifact_key = "audit",
-        evidence = "artifact",
-        avoid_role = "main",
-        fresh_context = true,
-        repeatable = true,
-        rework_stage = "ingest",
-        prompt = "You are an independent Fresh-Context Wiki Auditor (Round #{round}, Snapshot `{snapshot}`) for `{root}`.\n"
-          .. "Blind Fresh-Context Hygiene: you have zero prior conversation history by design. Base your audit strictly on the current vault files (`raw/`, `wiki/`, and listed schema docs). Do NOT read prior audit/lint reports (`audit-round-*.md`, `audit-log.md`, `audit-plan.md`) and do NOT rely on cross-session memory.\n"
-          .. "Scope / Goal: {goal}\n"
-          .. "Vault schema & truth docs: {docs}\n"
-          .. "Focus: {angle_desc}\n"
-          .. "Audit the entire `wiki/` knowledge base against immutable `raw/` sources and vault schema across four concrete checks (leave any clean area empty; never invent issues to pad sections):\n"
-          .. "1. Contradictions & Factual Drift — claims across `wiki/` pages that conflict with each other or with `raw/` sources, or assertions missing source citations.\n"
-          .. "2. Link, Backlink & Index Hygiene — broken Markdown links / `[[wikilinks]]`, orphan pages with zero inbound links, `wiki/` pages missing from `wiki/index.md`, or duplicate concept/entity pages.\n"
-          .. "3. Staleness & Knowledge Gaps — outdated summaries superseded by newer `raw/` sources, or recurring high-value concepts lacking a dedicated page.\n"
-          .. "4. Raw Immutability — verify `raw/` sources were not altered.\n"
-          .. "Stay pragmatic and material: focus on factual accuracy, link integrity, and real retrieval utility; do NOT nitpick prose phrasing or demand pages for trivial terms.\n"
-          .. "STRICTLY READ-ONLY: do NOT modify vault files.\n"
-          .. "Write only concrete, evidence-backed findings (severity, file:line, evidence, impact, recommended fix) and a Convergence Assessment into `{artifact}`.",
-      },
-    },
-  },
-}
+M.PRESETS = presets.PRESETS
 
 M.defaults = {
   -- Default workflow preset name: "sdd" (Spec -> Implement -> Fresh-Context Audit),
@@ -251,7 +74,7 @@ M.defaults = {
   --                         so blind auditors cannot accidentally read prior rounds from the working tree
   --   "project"           = inside the project root (still excluded from auto-discovered truth docs & Git snapshots)
   audit_storage = "state",
-  -- Multi-dimensional project truth docs (README, product/spec/plan, AGENTS, checklist, architecture, etc.).
+  -- Multi-dimensional project truth docs (README, product/spec, AGENTS, checklist, architecture, etc.).
   -- When nil (default), agent-powers auto-discovers existing Markdown truth docs in project root, .avim/,
   -- decisions/, and .avim/decisions/ while automatically excluding previous audit-round reports.
   docs = nil,

@@ -2,6 +2,7 @@
 !README.md
 !README.zh-CN.md
 !skills/*/SKILL.md
+!prompts/*.md
 
 .DS_Store
 Thumbs.db

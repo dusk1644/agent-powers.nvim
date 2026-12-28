@@ -875,8 +875,49 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap.mark_ready({ root = wiki_dir }), true, "lint mark_ready after writing findings")
   local w_rw = ap.rework({ root = wiki_dir, auto_run = true, no_launch = true })
   assert_true(w_rw ~= nil and w_rw.stage == "ingest", "wiki lint rework routes cleanly back to ingest")
-  assert_true(ap.stage_prompt(w_rw, "ingest"):find(vim.fs.basename(lint_r1), 1, true) ~= nil, "rework ingest prompt references latest lint report")
+  assert_eq(ap.stage_prompt(w_rw, "ingest"):find(vim.fs.basename(lint_r1), 1, true) ~= nil, true, "rework ingest prompt references latest lint report")
   vim.fn.delete(wiki_dir, "rf")
+
+  -- 15. Planning scratch docs (plan.md, roadmap.md) excluded from auto-discovery unless explicitly opted in,
+  --     and all built-in prompt templates resolve cleanly with zero unexpanded placeholders
+  local scratch_dir = vim.fn.tempname()
+  vim.fn.mkdir(scratch_dir, "p")
+  vim.fn.writefile({ "# Product" }, scratch_dir .. "/product.md")
+  vim.fn.writefile({ "# Draft Plan" }, scratch_dir .. "/plan.md")
+  vim.fn.writefile({ "# Draft Roadmap" }, scratch_dir .. "/roadmap.md")
+  local docs_mod = require("agent-powers.docs")
+  local auto_docs = table.concat(docs_mod.discover_docs(scratch_dir), ",")
+  assert_true(auto_docs:find("product.md", 1, true) ~= nil, "auto-discovery keeps truth doc product.md")
+  assert_true(auto_docs:find("plan.md", 1, true) == nil, "auto-discovery excludes planning scratch file plan.md")
+  assert_true(auto_docs:find("roadmap.md", 1, true) == nil, "auto-discovery excludes planning scratch file roadmap.md")
+  ap.setup({ docs = { "product.md", "plan.md" } })
+  local optin_docs = table.concat(docs_mod.discover_docs(scratch_dir), ",")
+  assert_true(optin_docs:find("plan.md", 1, true) ~= nil, "explicit docs option still allows opting into plan.md")
+  ap.setup({})
+
+  local prompts_mod = require("agent-powers.prompts")
+  local prompt_files = vim.fn.glob(ap_root .. "/prompts/*.md", false, true)
+  assert_true(#prompt_files >= 6, "bundled prompt templates exist under prompts/")
+  for _, pfile in ipairs(prompt_files) do
+    local pname = vim.fn.fnamemodify(pfile, ":t:r")
+    local raw_tpl = prompts_mod.read(pname)
+    assert_true(type(raw_tpl) == "string" and vim.trim(raw_tpl) ~= "", "prompt template non-empty: " .. pname)
+  end
+  for _, wf_name in ipairs({ "sdd", "audit", "wiki" }) do
+    local r_tpl = ap.start("Check prompt templates", { root = scratch_dir, workflow = wf_name, launch = false })
+    for _, st_name in ipairs(config.stage_names(r_tpl)) do
+      local rendered = ap.stage_prompt(r_tpl, st_name)
+      assert_true(rendered:find("{[%w_]+}") == nil, ("rendered prompt for %s/%s has no unexpanded placeholders"):format(wf_name, st_name))
+      local sdef = config.stage_def(r_tpl, st_name)
+      if sdef and sdef.fresh_context then
+        assert_true(
+          rendered:find("Convergence Assessment", 1, true) ~= nil,
+          ("fresh-context prompt for %s/%s reminds auditor to fill Convergence Assessment"):format(wf_name, st_name)
+        )
+      end
+    end
+  end
+  vim.fn.delete(scratch_dir, "rf")
 
   runtime.available_profiles = orig_avail_h
   vim.fn.delete(dead_dir, "rf")

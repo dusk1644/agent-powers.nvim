@@ -1,7 +1,14 @@
 local config = require("agent-powers.config")
+local presets = require("agent-powers.presets")
 local state = require("agent-powers.state")
 
 local M = {}
+
+-- Planning scratch files are not project truth. Explicit `docs = { "plan.md" }` still opts in.
+local AUTO_DISCOVERY_SKIP_NAMES = {
+  ["plan.md"] = true,
+  ["roadmap.md"] = true,
+}
 
 local AUDIT_META_SECTIONS = {
   ["snapshot & scope"] = {
@@ -414,9 +421,9 @@ local function is_excluded_doc(norm, exclude_list)
   return false
 end
 
----Discover the project's multi-dimensional truth Markdown docs (product/spec/plan, AGENTS, checklist,
----architecture, README, reference docs, decisions/*.md), automatically excluding prior audit reports,
----configured `exclude_docs`, and oversized files (`max_doc_bytes`) up to `max_docs`.
+---Discover the project's multi-dimensional truth Markdown docs (product/spec, AGENTS engineering
+---conventions, checklist, architecture, README, reference docs, decisions/*.md), automatically excluding prior audit reports,
+---planning scratch files (`plan.md`, `roadmap.md`), configured `exclude_docs`, and oversized files (`max_doc_bytes`) up to `max_docs`.
 ---@param root? string
 ---@param run? table
 ---@return string[] rel_paths
@@ -444,7 +451,11 @@ function M.discover_docs(root, run)
     -- Auto-discovery filters all audit reports/logs; explicit `config.options.docs` is trusted
     -- except when it directly points at a generated round report or configured fresh_context artifact template.
     if enforce_bounds then
-      if M.is_audit_report_name(norm, run) or is_excluded_doc(norm, exclude_list) then
+      if
+        AUTO_DISCOVERY_SKIP_NAMES[vim.fs.basename(norm):lower()]
+        or M.is_audit_report_name(norm, run)
+        or is_excluded_doc(norm, exclude_list)
+      then
         return
       end
     else
@@ -556,8 +567,8 @@ function M.stage_prompt(run, stage)
     end))
   end
 
-  if def and def.fresh_context == true and type(config.build_blind_audit_prompt) == "function" then
-    local tpl = config.build_blind_audit_prompt(
+  if def and def.fresh_context == true and type(presets.build_blind_audit_prompt) == "function" then
+    local tpl = presets.build_blind_audit_prompt(
       ("You are an independent Fresh-Context Full Auditor (Round #{round}, Snapshot `{snapshot}`) for `{root}`."),
       "Goal / Context: {goal}",
       "Write only concrete, evidence-backed findings (severity, file:line, evidence, project-level impact, recommended direction, expected benefits/costs/risks) into `{artifact}`."
