@@ -430,7 +430,7 @@ function M.save(run)
   end
   local key = M.path_key(run.root)
   local disk_run = read_run_file(run_file_for_key(key))
-  if disk_run and (tonumber(disk_run.revision) or 0) ~= (tonumber(run.revision) or 0) then
+  if disk_run and (disk_run.id ~= run.id or (tonumber(disk_run.revision) or 0) ~= (tonumber(run.revision) or 0)) then
     runs_cache[key] = nil
     local conflict = "workflow state changed on disk since it was loaded (another Neovim instance modified it); reload with :AgentPowersStatus and retry"
     vim.notify("agent-powers: " .. conflict, vim.log.levels.ERROR)

@@ -481,6 +481,18 @@ local ok_test, test_err = pcall(function()
   assert_eq(state.save(conflict_truth), true, "save succeeds again after reloading the fresh run")
   state._reset_for_test()
   assert_eq(state.get(conflict_dir).goal, "Reloaded and saved", "fresh run saves cleanly")
+
+  -- Cross-run conflict: a stale run from an earlier workflow cannot overwrite a brand-new run even if revision numbers coincide
+  local stale_prev = ap.start("Earlier run", { root = conflict_dir, workflow = "sdd", launch = false })
+  local fresh_next = ap.start("Brand-new sibling run", { root = conflict_dir, workflow = "sdd", launch = false })
+  assert_eq(stale_prev.revision, fresh_next.revision, "both runs happen to share the same revision counter")
+  assert_true(stale_prev.id ~= fresh_next.id, "replacement run has a distinct run id")
+  stale_prev.goal = "Stale cross-run overwrite"
+  local ok_xrun, xrun_err = state.save(stale_prev)
+  assert_eq(ok_xrun, false, "stale run with different id is rejected even when revision matches")
+  assert_true(tostring(xrun_err):find("changed on disk", 1, true) ~= nil, "cross-run conflict reports disk state changed")
+  state._reset_for_test()
+  assert_eq(state.get(conflict_dir).id, fresh_next.id, "newer replacement run preserved on disk")
   vim.fn.delete(conflict_dir, "rf")
 
   -- ui.lua stays strictly independent of product-layer modules and filetypes
