@@ -68,6 +68,11 @@ local function render_lines(run, root, win_width)
   if (run.rework_count or 0) > 0 then
     lines[#lines + 1] = ("  Rework:   %d pass(es)"):format(run.rework_count)
   end
+  local ok_ap, ap_mod = pcall(require, "agent-powers")
+  if ok_ap and type(ap_mod.next_step_hint) == "function" then
+    lines[#lines + 1] = "  Next:     " .. ap_mod.next_step_hint(root)
+    row_kind[#lines] = "stage:awaiting_approval"
+  end
   lines[#lines + 1] = ""
   lines[#lines + 1] = "  Stages (Human-in-the-Loop gates; independent Blind Full Audits until risk converges):"
   row_kind[#lines] = "section"

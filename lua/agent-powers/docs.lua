@@ -561,28 +561,36 @@ function M.stage_prompt(run, stage)
     angle_desc = angle_desc,
   }
 
+  local out
   if def and type(def.prompt) == "string" and def.prompt ~= "" then
-    return (def.prompt:gsub("{([%w_]+)}", function(k)
+    out = (def.prompt:gsub("{([%w_]+)}", function(k)
       return tostring(ctx[k] or ("{" .. k .. "}"))
     end))
-  end
-
-  if def and def.fresh_context == true and type(presets.build_blind_audit_prompt) == "function" then
+  elseif def and def.fresh_context == true and type(presets.build_blind_audit_prompt) == "function" then
     local tpl = presets.build_blind_audit_prompt(
       ("You are an independent Fresh-Context Full Auditor (Round #{round}, Snapshot `{snapshot}`) for `{root}`."),
       "Goal / Context: {goal}",
       "Write only concrete, evidence-backed findings (severity, file:line, evidence, project-level impact, recommended direction, expected benefits/costs/risks) into `{artifact}`."
     )
-    return (tpl:gsub("{([%w_]+)}", function(k)
+    out = (tpl:gsub("{([%w_]+)}", function(k)
       return tostring(ctx[k] or ("{" .. k .. "}"))
     end))
+  else
+    out = (
+      "You are the %s Agent running stage '%s' of workflow '%s' in `%s`.\n"
+      .. "Goal: %s\n"
+      .. "Reference `%s` and write your stage output into `%s`."
+    ):format(ctx.role, stage, ctx.workflow, run.root, goal_text, prev_artifact, artifact)
   end
 
-  return (
-    "You are the %s Agent running stage '%s' of workflow '%s' in `%s`.\n"
-    .. "Goal: %s\n"
-    .. "Reference `%s` and write your stage output into `%s`."
-  ):format(ctx.role, stage, ctx.workflow, run.root, goal_text, prev_artifact, artifact)
+  if
+    type(run.extra_prompt) == "string"
+    and run.extra_prompt ~= ""
+    and (run.extra_prompt_stage == nil or run.extra_prompt_stage == stage)
+  then
+    out = out .. "\n\nAdditional context:\n" .. run.extra_prompt
+  end
+  return out
 end
 
 return M

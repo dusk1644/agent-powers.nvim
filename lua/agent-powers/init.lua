@@ -51,6 +51,62 @@ function M.current(root)
   return state.get(root)
 end
 
+---Inspect or update runtime workflow options (e.g. `roles`, `audit_brief`, `default_audit_angle`, `audit_storage`).
+---@param patch? table
+---@return table
+function M.configure(patch)
+  if type(patch) == "table" then
+    config.options = vim.tbl_deep_extend("force", config.options, patch)
+  end
+  return vim.deepcopy(config.options)
+end
+
+---Return a concise, stage-aware next-step guidance hint for humans (used by Workflow Board & product shells).
+---@param root? string
+---@return string
+function M.next_step_hint(root)
+  local run = state.get(root)
+  if not run or run.status == "done" or run.status == "aborted" then
+    return "No active workflow — start SDD, Audit, or Wiki to begin."
+  end
+  if run.status == "paused" then
+    return ("Workflow paused at '%s' — resume ([u] / :AgentPowersResume) when ready."):format(tostring(run.stage))
+  end
+  local stage = tostring(run.stage or "spec")
+  local st = run.stages and run.stages[stage] or {}
+  local def = config.stage_def(run, stage)
+  local nxt = config.next_stage(stage, run)
+
+  if st.status == "awaiting_approval" then
+    if nxt == "done" then
+      return ("Gate open for '%s' — inspect artifact [o], then approve [a] to complete workflow."):format(stage)
+    end
+    return ("Gate open for '%s' — inspect artifact [o], then press [A] to approve & launch '%s'."):format(stage, nxt)
+  end
+  if st.status == "needs_attention" then
+    return ("Stage '%s' needs attention — inspect note, take over or press [r] to retry."):format(stage)
+  end
+  if st.status == "pending" then
+    return ("Ready for '%s' — press [r] to launch the stage Agent."):format(stage)
+  end
+  if def and def.fresh_context then
+    return ("Blind audit '%s' running — read report [o], then [b] rework findings, [n] new round, or [m]/[a] approve."):format(stage)
+  end
+  if stage == "spec" then
+    return "Spec running — review/edit spec.md [o] with Agent, then [m] mark ready -> [A] approve & start implement."
+  end
+  if stage == "implement" or stage == "fix" then
+    return ("Stage '%s' running — verify diff & tests, then [m] mark ready -> [A] approve & launch '%s'."):format(stage, nxt)
+  end
+  if stage == "ingest" then
+    return "Wiki ingest running — inspect wiki/index.md & wiki/log.md [o], then [m] -> [A] to advance to query."
+  end
+  if stage == "query" then
+    return "Wiki query running — review answer/updates [o], then [m] -> [A] to run Blind Lint."
+  end
+  return ("Stage '%s' running — inspect artifact [o], then [m] mark ready -> [A] approve & launch '%s'."):format(stage, nxt)
+end
+
 ---Return a compact status summary string for statuslines / dashboards (or nil if none active).
 ---@param root? string
 ---@return string|nil
@@ -101,7 +157,7 @@ end
 
 ---Start a new workflow (default: `sdd`, or `audit` / any custom linear workflow via `opts.workflow`).
 ---@param goal? string
----@param opts? { root?: string, workflow?: string, launch?: boolean, open_panel?: boolean, dry_run?: boolean, no_launch?: boolean }
+---@param opts? { root?: string, workflow?: string, launch?: boolean, open_panel?: boolean, dry_run?: boolean, no_launch?: boolean, angle?: string, profile?: string, extra_prompt?: string, skip_to_stage?: string }
 ---@return table|nil run, string|nil err
 function M.start(goal, opts)
   opts = opts or {}
@@ -114,12 +170,45 @@ function M.start(goal, opts)
     return nil, wf_err
   end
 
+  local target_idx = 1
+  if type(opts.skip_to_stage) == "string" and opts.skip_to_stage ~= "" then
+    local found_idx = nil
+    for i, sdef in ipairs(wf.stages) do
+      if sdef.name == opts.skip_to_stage then
+        found_idx = i
+        break
+      end
+    end
+    if not found_idx then
+      local err_msg = ("unknown stage '%s' in workflow '%s'"):format(opts.skip_to_stage, wf.name)
+      notify(err_msg, vim.log.levels.ERROR)
+      return nil, err_msg
+    end
+    target_idx = found_idx
+  end
+
   lifecycle.stop_run_agents(state.get(root))
 
   local run, err = state.create_run(root, goal or "", wf.name)
   if not run then
     notify(tostring(err), vim.log.levels.ERROR)
     return nil, err
+  end
+  if target_idx > 1 then
+    local now = os.time()
+    for i = 1, target_idx - 1 do
+      local sname = wf.stages[i].name
+      if run.stages[sname] then
+        run.stages[sname].status = "approved"
+        run.stages[sname].finished_at = now
+        run.stages[sname].note = "pre-supplied by human"
+      end
+    end
+    run.stage = wf.stages[target_idx].name
+  end
+  if type(opts.extra_prompt) == "string" and opts.extra_prompt ~= "" then
+    run.extra_prompt = opts.extra_prompt
+    run.extra_prompt_stage = run.stage
   end
   local first_def = config.stage_def(run, run.stage)
   if not (first_def and first_def.fresh_context) then
@@ -135,7 +224,13 @@ function M.start(goal, opts)
   end
 
   if opts.launch ~= false then
-    M.run_stage(run.stage, { root = root, dry_run = opts.dry_run, no_launch = opts.no_launch })
+    M.run_stage(run.stage, {
+      root = root,
+      angle = opts.angle,
+      profile = opts.profile,
+      dry_run = opts.dry_run,
+      no_launch = opts.no_launch,
+    })
   end
   if opts.open_panel then
     require("agent-powers.ui").open(root, M)
