@@ -1,10 +1,10 @@
 -- Built-in Skill discovery and safe sync (never silently overwrites user-modified SKILL.md).
 
+local state = require("agent-powers.state")
+
 local M = {}
 
-local function normalize(path)
-  return (path:gsub("\\", "/"):gsub("/+", "/"):gsub("/+$", ""))
-end
+local normalize = state.normalize
 
 local function read_binary(path)
   local uv = vim.uv or vim.loop
@@ -18,33 +18,17 @@ local function read_binary(path)
   return data
 end
 
-local function write_atomic(dest, data)
-  local uv = vim.uv or vim.loop
-  local tmp = dest .. ".tmp." .. tostring(uv.hrtime())
-  local fd, open_err = uv.fs_open(tmp, "w", 420)
-  if not fd then
-    return false, tostring(open_err)
-  end
-  local ok_w, w_err = uv.fs_write(fd, data, 0)
-  uv.fs_close(fd)
-  if not ok_w then
-    pcall(uv.fs_unlink, tmp)
-    return false, tostring(w_err)
-  end
-  local ok_r, r_err = uv.fs_rename(tmp, dest)
-  if not ok_r then
-    pcall(uv.fs_unlink, tmp)
-    return false, tostring(r_err)
-  end
-  return true, nil
-end
+local write_atomic = state.write_file_atomic
 
 ---Resolve the root directory of agent-powers.nvim.
 ---@return string
 function M.plugin_root()
   local source = debug.getinfo(1, "S").source
   if source:sub(1, 1) == "@" then
-    local file = normalize(vim.fn.fnamemodify(source:sub(2), ":p"))
+    local raw = vim.fn.fnamemodify(source:sub(2), ":p")
+    local uv = vim.uv or vim.loop
+    local real = (uv and type(uv.fs_realpath) == "function") and uv.fs_realpath(raw) or nil
+    local file = normalize(real or raw)
     local root = file:match("^(.*)/lua/agent%-powers/skills%.lua$")
     if root then
       return root
