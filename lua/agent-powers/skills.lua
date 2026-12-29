@@ -1,6 +1,10 @@
--- Built-in Skill discovery and safe sync (never silently overwrites user-modified SKILL.md).
+-- Built-in Skill discovery and safe link/sync installer.
+-- Discovers agent-powers built-in skills (`sdd`, `audit`, `wiki`, `engineering-principles`)
+-- plus sibling/loaded agent-buffer runtime skills (`buffer`), targeting detected CLI Agent
+-- skill roots cleanly without silently overwriting user-modified SKILL.md files.
 
 local paths = require("agent-powers.paths")
+local runtime = require("agent-powers.runtime")
 local state = require("agent-powers.state")
 
 local M = {}
@@ -21,18 +25,11 @@ end
 
 local write_atomic = state.write_file_atomic
 
----Resolve the root directory of agent-powers.nvim.
----@return string
-function M.plugin_root()
-  return paths.plugin_root_from_source(debug.getinfo(1, "S").source, "lua/agent-powers/skills.lua")
-    or normalize(vim.fn.getcwd())
-end
-
----List built-in skills shipped with agent-powers.nvim.
----@return { name: string, source: string }[]
-function M.builtin()
-  local base = M.plugin_root() .. "/skills"
-  local matches = vim.fn.glob(base .. "/*/SKILL.md", false, true)
+local function scan_skills_in(dir)
+  if type(dir) ~= "string" or dir == "" or vim.fn.isdirectory(dir) ~= 1 then
+    return {}
+  end
+  local matches = vim.fn.glob(dir .. "/*/SKILL.md", false, true)
   table.sort(matches)
   local out = {}
   for _, file in ipairs(matches) do
@@ -48,36 +45,152 @@ function M.builtin()
   return out
 end
 
+---Resolve the root directory of agent-powers.nvim.
+---@return string
+function M.plugin_root()
+  return paths.plugin_root_from_source(debug.getinfo(1, "S").source, "lua/agent-powers/skills.lua")
+    or normalize(vim.fn.getcwd())
+end
+
+---Resolve the root directory of agent-buffer.nvim when loaded or installed as a sibling.
+---@return string|nil
+function M.runtime_root()
+  local ab = package.loaded["agent-buffer"]
+  if type(ab) == "table" and type(ab.setup) == "function" then
+    local info = debug.getinfo(ab.setup, "S")
+    local root = info and paths.plugin_root_from_source(info.source, "lua/agent-buffer/init.lua") or nil
+    if root and vim.fn.isdirectory(root .. "/skills") == 1 then
+      return root
+    end
+  end
+  local sibling = normalize(vim.fs.dirname(M.plugin_root()) .. "/agent-buffer.nvim")
+  if vim.fn.isdirectory(sibling .. "/skills") == 1 then
+    return sibling
+  end
+  return nil
+end
+
+---List built-in skills shipped directly with agent-powers.nvim.
+---@return { name: string, source: string }[]
+function M.builtin()
+  return scan_skills_in(M.plugin_root() .. "/skills")
+end
+
+---List runtime skills shipped by agent-buffer.nvim (e.g. `buffer`).
+---@return { name: string, source: string }[]
+function M.runtime_skills()
+  local ab_root = M.runtime_root()
+  if not ab_root then
+    return {}
+  end
+  return scan_skills_in(ab_root .. "/skills")
+end
+
+---List skills to install (agent-powers built-ins, plus agent-buffer runtime skills when `include_runtime ~= false`).
+---@param opts? { include_runtime?: boolean, only?: string|string[], extra_skills?: { name: string, source: string }[] }
+---@return { name: string, source: string }[]
+function M.collect(opts)
+  opts = opts or {}
+  local seen = {}
+  local out = {}
+  local function push(list)
+    for _, sk in ipairs(list or {}) do
+      if type(sk) == "table" and type(sk.name) == "string" and sk.name ~= "" and not seen[sk.name] then
+        seen[sk.name] = true
+        out[#out + 1] = sk
+      end
+    end
+  end
+  push(M.builtin())
+  if opts.include_runtime ~= false then
+    push(M.runtime_skills())
+  end
+  if type(opts.extra_skills) == "table" then
+    push(opts.extra_skills)
+  end
+
+  if opts.only ~= nil then
+    local allow = {}
+    if type(opts.only) == "string" then
+      allow[opts.only] = true
+    elseif type(opts.only) == "table" then
+      for _, n in ipairs(opts.only) do
+        allow[n] = true
+      end
+    end
+    local filtered = {}
+    for _, sk in ipairs(out) do
+      if allow[sk.name] then
+        filtered[#filtered + 1] = sk
+      end
+    end
+    return filtered
+  end
+  return out
+end
+
 ---Target skill directories for each scope.
----@param scope? "all"|"agents"|"claude"|"project"
+---`"detected"` / `"all"` scan actually installed CLI Agents (via `agent-buffer.runnable_profiles()`)
+---plus existing user CLI config roots so skills are installed for every active CLI without
+---creating unused home directories for uninstalled CLIs.
+---@param scope? "detected"|"all"|"agents"|"claude"|"gemini"|"project"
 ---@param project_root? string
 ---@return { scope: string, dir: string }[]
 function M.targets(scope, project_root)
-  scope = scope or "all"
+  scope = scope or "detected"
   local home_agents = normalize(vim.fn.expand("~/.agents/skills"))
   local home_claude = normalize(vim.fn.expand("~/.claude/skills"))
+  local home_gemini = normalize(vim.fn.expand("~/.gemini/config/skills"))
   local proj_agents = normalize((project_root or vim.fn.getcwd()) .. "/.agents/skills")
 
   if scope == "agents" then
     return { { scope = "agents", dir = home_agents } }
   elseif scope == "claude" then
     return { { scope = "claude", dir = home_claude } }
+  elseif scope == "gemini" then
+    return { { scope = "gemini", dir = home_gemini } }
   elseif scope == "project" then
     return { { scope = "project", dir = proj_agents } }
   end
-  return {
-    { scope = "agents", dir = home_agents },
-    { scope = "claude", dir = home_claude },
-  }
+
+  local runnable = runtime.available_profiles() or {}
+  local want_agents = vim.fn.isdirectory(normalize(vim.fn.expand("~/.agents"))) == 1
+  local want_claude = vim.fn.isdirectory(normalize(vim.fn.expand("~/.claude"))) == 1
+  local want_gemini = vim.fn.isdirectory(normalize(vim.fn.expand("~/.gemini/config"))) == 1
+
+  for _, name in ipairs(runnable) do
+    if name == "claude" then
+      want_claude = true
+    elseif name == "agy" or name == "gemini" then
+      want_gemini = true
+    else
+      want_agents = true
+    end
+  end
+
+  local out = {}
+  if want_agents then
+    out[#out + 1] = { scope = "agents", dir = home_agents }
+  end
+  if want_claude then
+    out[#out + 1] = { scope = "claude", dir = home_claude }
+  end
+  if want_gemini then
+    out[#out + 1] = { scope = "gemini", dir = home_gemini }
+  end
+  if #out == 0 then
+    out[1] = { scope = "agents", dir = home_agents }
+  end
+  return out
 end
 
 ---Sync built-in SKILL.md files safely.
 ---Skips existing files with differing content unless opts.force == true (which backs up first).
----@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean }
----@return { copied: integer, skipped: integer, conflicts: string[], backed_up: string[], targets: string[] }
+---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
+---@return { copied: integer, skipped: integer, conflicts: string[], backed_up: string[], targets: string[], skills: string[] }
 function M.sync(opts)
   opts = opts or {}
-  local skills = M.builtin()
+  local skills = M.collect(opts)
   local dirs = {}
   if type(opts.target_dirs) == "table" and #opts.target_dirs > 0 then
     for _, d in ipairs(opts.target_dirs) do
@@ -93,6 +206,10 @@ function M.sync(opts)
   local skipped = 0
   local conflicts = {}
   local backed_up = {}
+  local skill_names = {}
+  for _, sk in ipairs(skills) do
+    skill_names[#skill_names + 1] = sk.name
+  end
 
   for _, target_root in ipairs(dirs) do
     for _, skill in ipairs(skills) do
@@ -128,26 +245,127 @@ function M.sync(opts)
     conflicts = conflicts,
     backed_up = backed_up,
     targets = dirs,
+    skills = skill_names,
   }
 end
 
----Check sync status of built-in skills in a target directory.
+local function realpath_norm(p)
+  local uv = vim.uv or vim.loop
+  local rp = uv and uv.fs_realpath(p) or nil
+  return rp and normalize(rp) or nil
+end
+
+---Link built-in skill directories into target CLI skill roots as live Junctions (Windows)
+---or Symlinks (POSIX) so editing the canonical `SKILL.md` updates every CLI Agent at once.
+---Never silently overwrites existing user directories unless `opts.force == true`.
+---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
+---@return { linked: integer, skipped: integer, conflicts: string[], backed_up: string[], fallback_copied: integer, targets: string[], skills: string[] }
+function M.link(opts)
+  opts = opts or {}
+  local uv = vim.uv or vim.loop
+  local skills = M.collect(opts)
+  local dirs = {}
+  if type(opts.target_dirs) == "table" and #opts.target_dirs > 0 then
+    for _, d in ipairs(opts.target_dirs) do
+      dirs[#dirs + 1] = normalize(d)
+    end
+  else
+    for _, t in ipairs(M.targets(opts.scope, opts.project_root)) do
+      dirs[#dirs + 1] = t.dir
+    end
+  end
+
+  local linked = 0
+  local skipped = 0
+  local fallback_copied = 0
+  local conflicts = {}
+  local backed_up = {}
+  local skill_names = {}
+  for _, sk in ipairs(skills) do
+    skill_names[#skill_names + 1] = sk.name
+  end
+
+  for _, target_root in ipairs(dirs) do
+    if vim.fn.isdirectory(target_root) == 0 then
+      vim.fn.mkdir(target_root, "p")
+    end
+    for _, skill in ipairs(skills) do
+      local src_dir = normalize(vim.fs.dirname(skill.source))
+      local src_real = realpath_norm(src_dir) or src_dir
+      local dest_dir = target_root .. "/" .. skill.name
+      local lstat = uv.fs_lstat(dest_dir)
+
+      if lstat then
+        local dst_real = realpath_norm(dest_dir)
+        if dst_real and state.path_key(dst_real) == state.path_key(src_real) then
+          skipped = skipped + 1
+        elseif not opts.force then
+          conflicts[#conflicts + 1] = dest_dir
+        else
+          local bak = dest_dir .. ".bak." .. os.date("%Y%m%d%H%M%S")
+          local ok_mv = uv.fs_rename(dest_dir, bak)
+          if ok_mv then
+            backed_up[#backed_up + 1] = bak
+            lstat = nil
+          else
+            conflicts[#conflicts + 1] = dest_dir
+          end
+        end
+      end
+
+      if not lstat then
+        local is_win = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
+        local flags = is_win and { dir = true, junction = true } or { dir = true }
+        local ok_link = uv.fs_symlink(src_dir, dest_dir, flags)
+        if ok_link then
+          linked = linked + 1
+        else
+          -- Graceful fallback to atomic copy when filesystem disallows links/junctions
+          vim.fn.mkdir(dest_dir, "p")
+          local src_data = read_binary(skill.source) or ""
+          if write_atomic(dest_dir .. "/SKILL.md", src_data) then
+            fallback_copied = fallback_copied + 1
+          end
+        end
+      end
+    end
+  end
+
+  return {
+    linked = linked,
+    skipped = skipped,
+    conflicts = conflicts,
+    backed_up = backed_up,
+    fallback_copied = fallback_copied,
+    targets = dirs,
+    skills = skill_names,
+  }
+end
+
+---Check sync status of bundled skills in a target directory.
 ---@param target_dir string
----@return { name: string, installed: boolean, up_to_date: boolean }[]
-function M.status(target_dir)
+---@param opts? { include_runtime?: boolean }
+---@return { name: string, installed: boolean, up_to_date: boolean, linked: boolean }[]
+function M.status(target_dir, opts)
   local root = normalize(target_dir)
   local out = {}
-  for _, skill in ipairs(M.builtin()) do
-    local dest = root .. "/" .. skill.name .. "/SKILL.md"
+  for _, skill in ipairs(M.collect(opts)) do
+    local src_dir = normalize(vim.fs.dirname(skill.source))
+    local dest_dir = root .. "/" .. skill.name
+    local dest = dest_dir .. "/SKILL.md"
     local installed = vim.fn.filereadable(dest) == 1
+    local src_real = realpath_norm(src_dir)
+    local dst_real = realpath_norm(dest_dir)
+    local is_linked = src_real ~= nil and dst_real ~= nil and state.path_key(src_real) == state.path_key(dst_real)
     local up_to_date = false
     if installed then
-      up_to_date = read_binary(skill.source) == read_binary(dest)
+      up_to_date = is_linked or (read_binary(skill.source) == read_binary(dest))
     end
     out[#out + 1] = {
       name = skill.name,
       installed = installed,
       up_to_date = up_to_date,
+      linked = is_linked,
     }
   end
   return out

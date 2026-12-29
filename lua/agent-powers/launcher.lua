@@ -1,0 +1,316 @@
+-- Native-Skill Workflow Launcher for agent-powers.nvim.
+-- Formats concise CLI-native Skill invocations (`/sdd`, `$sdd`, or 1-line path fallback),
+-- ensures core skills are installed for detected CLI Agents, injects per-session Agent
+-- Context env vars, and launches or reuses an Agent via agent-buffer's public API.
+
+local config = require("agent-powers.config")
+local runtime = require("agent-powers.runtime")
+local skills = require("agent-powers.skills")
+local state = require("agent-powers.state")
+
+local M = {}
+
+M.WORKFLOWS = config.WORKFLOWS
+
+-- CLI-native skill trigger prefix per profile (fallback uses 1-line SKILL.md path).
+M.CLI_PREFIX = {
+  claude = "/",
+  opencode = "/",
+  agy = "/",
+  gemini = "/",
+  codex = "$",
+}
+
+local function skill_file(skill_name)
+  return skills.plugin_root() .. "/skills/" .. skill_name .. "/SKILL.md"
+end
+
+---Format the shortest native Skill invocation for `cli_profile`.
+---When `mode` (`"simple"` | `"preset"`) is supplied, includes `[simple]` or `[preset]` inline
+---so both the user and Agent see the exact collaboration posture immediately.
+---When `args` is omitted/empty, includes a trailing space so prefill leaves the cursor ready to type.
+---@param workflow string
+---@param cli_profile? string
+---@param args? string
+---@param mode? "simple"|"preset"
+---@return string
+function M.format_invoke(workflow, cli_profile, args, mode)
+  local def = M.WORKFLOWS[workflow]
+  local skill_name = def and def.skill or tostring(workflow)
+  local trimmed = type(args) == "string" and vim.trim(args) or ""
+  local allow_tag = (not def) or def.supports_mode ~= false
+  local tag = (allow_tag and (mode == "preset" or mode == "simple")) and ("[" .. mode .. "]") or ""
+  local body
+  if tag ~= "" and trimmed ~= "" then
+    body = tag .. " " .. trimmed
+  elseif tag ~= "" then
+    body = tag .. " "
+  elseif trimmed ~= "" then
+    body = trimmed
+  else
+    body = ""
+  end
+  local prefix = cli_profile and M.CLI_PREFIX[cli_profile] or nil
+  if prefix then
+    if body ~= "" then
+      return ("%s%s %s"):format(prefix, skill_name, body)
+    end
+    return prefix .. skill_name .. " "
+  end
+  local path = skill_file(skill_name)
+  if body ~= "" then
+    return ("Use skill `%s` (%s): %s"):format(skill_name, path, body)
+  end
+  return ("Use skill `%s` (%s): "):format(skill_name, path)
+end
+
+---Ensure mandatory bundled skills are installed for all detected CLI Agents before invoking `/skill`.
+---Emits a concise notification whenever new skills are linked or conflicts are encountered.
+---@param skill_name string
+---@return boolean
+function M.ensure_skill_ready(skill_name)
+  local targets = skills.targets("detected")
+  local required = skills.collect({ include_runtime = true })
+  local missing = false
+  for _, t in ipairs(targets) do
+    for _, sk in ipairs(required) do
+      if vim.fn.filereadable(t.dir .. "/" .. sk.name .. "/SKILL.md") ~= 1 then
+        missing = true
+        break
+      end
+    end
+    if missing then
+      break
+    end
+  end
+  if missing then
+    local ok_link, res = pcall(skills.link, { scope = "detected", include_runtime = true })
+    if ok_link and type(res) == "table" then
+      local installed = (res.linked or 0) + (res.fallback_copied or 0)
+      if installed > 0 then
+        vim.notify(
+          ("agent-powers: installed %d skill(s) for detected CLI Agent(s)"):format(installed),
+          vim.log.levels.INFO
+        )
+      elseif type(res.conflicts) == "table" and #res.conflicts > 0 then
+        vim.notify(
+          ("agent-powers: %d existing skill path(s) skipped (run :AgentPowersLinkSkills! to replace)"):format(#res.conflicts),
+          vim.log.levels.WARN
+        )
+      end
+    end
+  end
+  return vim.fn.filereadable(skill_file(skill_name)) == 1
+end
+
+---Resolve the effective execution mode (`simple` | `preset`) for `workflow`.
+---@param workflow string
+---@param explicit_mode? "simple"|"preset"
+---@return "simple"|"preset"
+function M.effective_mode(workflow, explicit_mode)
+  if explicit_mode == "simple" or explicit_mode == "preset" then
+    return explicit_mode
+  end
+  local wm = type(config.options.workflow_modes) == "table" and config.options.workflow_modes or {}
+  local m = wm[workflow]
+  if m == "simple" or m == "preset" then
+    return m
+  end
+  return config.options.mode == "simple" and "simple" or "preset"
+end
+
+local function find_matching_live_buf(cli_profile, root, mode, role)
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if not (ok_ab and type(ab.list) == "function") then
+    return nil
+  end
+  local want_key = state.path_key(root)
+  local best = nil
+  for _, item in ipairs(ab.list()) do
+    if item.status == "running" and item.profile == cli_profile and vim.api.nvim_buf_is_valid(item.bufnr) then
+      local same_root = item.cwd and state.path_key(item.cwd) == want_key
+      local same_mode = vim.b[item.bufnr].avim_workflow_mode == mode
+      local same_role = vim.b[item.bufnr].avim_agent_role == role
+      if same_root and same_mode and same_role then
+        if not best or (item.started_at or 0) > (best.started_at or 0) then
+          best = item
+        end
+      end
+    end
+  end
+  return best and best.bufnr or nil
+end
+
+local function next_audit_report_path(root)
+  local storage = config.options.audit_storage or config.defaults.audit_storage or "state"
+  local dir = storage == "project" and state.normalize(root) or state.audit_dir_path(root)
+  if vim.fn.isdirectory(dir) == 0 then
+    vim.fn.mkdir(dir, "p")
+  end
+  return dir .. "/audit-" .. os.date("%Y%m%d-%H%M%S") .. ".md"
+end
+
+---Launch a workflow using a concise CLI-native Skill invocation (`/sdd`, `$sdd`, `/audit`, `/wiki`).
+---@param workflow "sdd"|"audit"|"wiki"
+---@param opts? { root?: string, mode?: "simple"|"preset", profile?: string, roles?: table, cli?: string, args?: string, fresh?: boolean, reuse?: boolean, submit?: boolean, dry_run?: boolean, win?: integer }
+---@return integer|nil bufnr, string|nil err, table|nil plan
+function M.launch(workflow, opts)
+  opts = opts or {}
+  local def = M.WORKFLOWS[workflow]
+  if not def then
+    local msg = ("unknown workflow '%s' (available: %s)"):format(tostring(workflow), table.concat(config.list_workflows(), ", "))
+    vim.notify("agent-powers: " .. msg, vim.log.levels.ERROR)
+    return nil, msg, nil
+  end
+
+  local root = state.normalize(opts.root or state.project_root())
+  local mode = def.supports_mode == false and "simple" or M.effective_mode(workflow, opts.mode)
+  local role = def.role
+  local is_fresh = def.fresh == true or opts.fresh == true
+  local active_profile = tostring(opts.profile or config.options.profile or "collaborative")
+  local resolve_opts = { roles = opts.roles, profile = active_profile }
+
+  local cli_profile, prof_note
+  if type(opts.cli) == "string" and opts.cli ~= "" then
+    cli_profile = opts.cli
+  elseif role == "auditor" then
+    local main_cli = runtime.resolve_profile("main", nil, resolve_opts)
+    local avoid = (active_profile ~= "solo") and main_cli or nil
+    cli_profile, prof_note = runtime.resolve_profile("auditor", avoid, resolve_opts)
+  else
+    cli_profile, prof_note = runtime.resolve_profile(role, nil, resolve_opts)
+  end
+
+  if not cli_profile then
+    local msg = prof_note or "no runnable CLI Agent profile found"
+    vim.notify("agent-powers: " .. msg, vim.log.levels.WARN)
+    return nil, msg, nil
+  end
+
+  local env = {
+    AVIM_AGENT_ROLE = role,
+    AVIM_WORKFLOW = workflow,
+    AVIM_WORKFLOW_MODE = mode,
+    AVIM_PROFILE = active_profile,
+  }
+  if workflow == "audit" and not opts.dry_run then
+    env.AVIM_AUDIT_PATH = next_audit_report_path(root)
+  elseif workflow == "audit" then
+    local storage = config.options.audit_storage or config.defaults.audit_storage or "state"
+    local dir = storage == "project" and root or state.audit_dir_path(root)
+    env.AVIM_AUDIT_PATH = dir .. "/audit-" .. os.date("%Y%m%d-%H%M%S") .. ".md"
+  end
+
+  local should_submit = opts.submit == true
+  local invoke = M.format_invoke(workflow, cli_profile, opts.args, mode)
+  local plan = {
+    workflow = workflow,
+    skill = def.skill,
+    mode = mode,
+    profile = active_profile,
+    cli = cli_profile,
+    role = role,
+    fresh = is_fresh,
+    reused = false,
+    submit = should_submit,
+    invoke = invoke,
+    env = env,
+    root = root,
+    note = prof_note,
+  }
+
+  if opts.dry_run then
+    return nil, nil, plan
+  end
+
+  if prof_note then
+    vim.notify("agent-powers: " .. prof_note, vim.log.levels.WARN)
+  end
+  if is_fresh then
+    local resume_flags = runtime.profile_resume_flags(cli_profile)
+    if #resume_flags > 0 then
+      vim.notify(
+        ("agent-powers: auditor profile '%s' includes session-resume flag(s) (%s); stripped automatically for fresh-context audit"):format(
+          tostring(cli_profile),
+          table.concat(resume_flags, ", ")
+        ),
+        vim.log.levels.WARN
+      )
+    end
+  end
+
+  M.ensure_skill_ready(def.skill)
+
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if not (ok_ab and type(ab) == "table" and type(ab.spawn) == "function") then
+    local msg = "agent-buffer.nvim is required to launch workflows"
+    vim.notify("agent-powers: " .. msg, vim.log.levels.ERROR)
+    return nil, msg, plan
+  end
+
+  -- Reuse a matching live main session (same cwd, mode & role) so repeated workflow calls stay continuous.
+  -- Default `submit = false` prefills the Skill command and waits for the user to type their request and press Enter.
+  if not is_fresh and opts.reuse ~= false then
+    local live_buf = find_matching_live_buf(cli_profile, root, mode, role)
+    if live_buf then
+      plan.reused = true
+      vim.b[live_buf].avim_workflow = workflow
+      ab.send(invoke, { bufnr = live_buf, submit = should_submit })
+      if type(opts.win) == "number" and vim.api.nvim_win_is_valid(opts.win) then
+        vim.api.nvim_set_current_win(opts.win)
+        if vim.api.nvim_win_get_buf(opts.win) ~= live_buf then
+          vim.api.nvim_win_set_buf(opts.win, live_buf)
+        end
+      else
+        local shown = false
+        for _, w in ipairs(vim.api.nvim_list_wins()) do
+          if vim.api.nvim_win_get_buf(w) == live_buf then
+            vim.api.nvim_set_current_win(w)
+            shown = true
+            break
+          end
+        end
+        if not shown then
+          local cur_buf = vim.api.nvim_get_current_buf()
+          local is_real_file = vim.api.nvim_buf_is_valid(cur_buf)
+            and vim.bo[cur_buf].buftype == ""
+            and (vim.api.nvim_buf_get_name(cur_buf) ~= "" or vim.bo[cur_buf].modified)
+          if is_real_file then
+            pcall(vim.cmd, "botright vertical sbuffer " .. live_buf)
+          else
+            runtime.focus(live_buf)
+          end
+        end
+      end
+      if #vim.api.nvim_list_uis() > 0 then
+        pcall(vim.cmd, "startinsert")
+      end
+      return live_buf, nil, plan
+    end
+  end
+
+  local bufnr, spawn_err = ab.spawn(cli_profile, {
+    cwd = root,
+    prompt = invoke,
+    submit = should_submit,
+    visible = true,
+    win = opts.win,
+    fresh = is_fresh,
+    env = env,
+  })
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    local msg = spawn_err or ("failed to launch " .. cli_profile)
+    vim.notify("agent-powers: " .. msg, vim.log.levels.ERROR)
+    return nil, msg, plan
+  end
+
+  vim.b[bufnr].avim_workflow_mode = mode
+  vim.b[bufnr].avim_agent_role = role
+  vim.b[bufnr].avim_workflow = workflow
+  if #vim.api.nvim_list_uis() > 0 then
+    pcall(vim.cmd, "startinsert")
+  end
+  return bufnr, nil, plan
+end
+
+return M
