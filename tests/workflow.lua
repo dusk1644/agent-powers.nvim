@@ -175,6 +175,57 @@ local ok_test, test_err = pcall(function()
     end
   end
 
+  -- 4b. Skill readiness gate: failed install blocks launch; partial install + conflict reports both
+  local orig_targets, orig_tfor, orig_link = skills.targets, skills.target_for_profile, skills.link
+  local tmp_missing_target = vim.fn.tempname()
+  vim.fn.mkdir(tmp_missing_target, "p")
+  local spawn_blocked = false
+  ab.spawn = function()
+    spawn_blocked = true
+    return vim.api.nvim_create_buf(false, true), nil
+  end
+  skills.targets = function() return { { scope = "claude", dir = tmp_missing_target } } end
+  skills.target_for_profile = function() return tmp_missing_target end
+  skills.link = function()
+    return { linked = 0, skipped = 0, fallback_copied = 0, conflicts = {}, targets = { tmp_missing_target }, skills = {} }
+  end
+  local fail_buf, fail_err = ap.launch("sdd", { root = tmp_proj, mode = "preset" })
+  assert_eq(fail_buf, nil, "launch aborts when target skill SKILL.md is unreadable after install attempt")
+  assert_true(type(fail_err) == "string" and fail_err:find("not ready", 1, true) ~= nil, "launch returns clear skill readiness error")
+  assert_eq(spawn_blocked, false, "launch does not spawn Agent when required skill is missing at target")
+
+  -- Partial install + conflict reports BOTH installed INFO and conflict WARN
+  local seen_notifs = {}
+  local orig_notify_p = vim.notify
+  vim.notify = function(msg, level)
+    seen_notifs[#seen_notifs + 1] = { msg = tostring(msg), level = level }
+  end
+  vim.fn.mkdir(tmp_missing_target .. "/sdd", "p")
+  vim.fn.writefile({ "# custom sdd" }, tmp_missing_target .. "/sdd/SKILL.md")
+  skills.link = function()
+    return {
+      linked = 2,
+      skipped = 0,
+      fallback_copied = 0,
+      conflicts = { tmp_missing_target .. "/sdd" },
+      targets = { tmp_missing_target },
+      skills = { "sdd", "audit", "wiki" },
+    }
+  end
+  local ready_partial, partial_err = launcher.ensure_skill_ready("sdd", "claude", tmp_proj)
+  vim.notify = orig_notify_p
+  skills.targets, skills.target_for_profile, skills.link = orig_targets, orig_tfor, orig_link
+  ab.spawn = orig_spawn
+  vim.fn.delete(tmp_missing_target, "rf")
+  assert_eq(ready_partial, true, "existing readable SKILL.md at conflict path keeps user skill usable")
+  assert_eq(partial_err, nil, "no hard error when user skill SKILL.md is readable")
+  local saw_installed, saw_conflict = false, false
+  for _, n in ipairs(seen_notifs) do
+    if n.msg:find("installed 2 skill", 1, true) then saw_installed = true end
+    if n.msg:find("1 existing skill path", 1, true) and n.level == vim.log.levels.WARN then saw_conflict = true end
+  end
+  assert_true(saw_installed and saw_conflict, "partial install + conflict notifies BOTH installed count and conflict warning")
+
   -- 5. Safe skill sync & live-link (includes 4 built-in skills + sibling agent-buffer `buffer` skill)
   local builtin_only = skills.builtin()
   assert_eq(#builtin_only, 4, "agent-powers ships 4 focused skills (audit, engineering-principles, sdd, wiki)")

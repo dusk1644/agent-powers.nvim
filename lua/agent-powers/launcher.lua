@@ -64,17 +64,37 @@ function M.format_invoke(workflow, cli_profile, args, mode)
   return ("Use skill `%s` (%s): "):format(skill_name, path)
 end
 
----Ensure mandatory bundled skills are installed for all detected CLI Agents before invoking `/skill`.
----Emits a concise notification whenever new skills are linked or conflicts are encountered.
+---Ensure mandatory bundled skills are installed for detected CLI Agents (and the active `cli_profile`)
+---before invoking `/skill`. Emits independent notifications for newly installed skills and conflicts,
+---and verifies that the active CLI's actual target `SKILL.md` is readable on disk.
 ---@param skill_name string
----@return boolean
-function M.ensure_skill_ready(skill_name)
-  local targets = skills.targets("detected")
+---@param cli_profile? string
+---@param project_root? string
+---@return boolean ready, string|nil err
+function M.ensure_skill_ready(skill_name, cli_profile, project_root)
+  local targets = skills.targets("detected", project_root)
+  local target_dirs = {}
+  local seen_dirs = {}
+  local function add_dir(d)
+    local key = state.path_key(d)
+    if not seen_dirs[key] then
+      seen_dirs[key] = true
+      target_dirs[#target_dirs + 1] = d
+    end
+  end
+  for _, t in ipairs(targets) do
+    add_dir(t.dir)
+  end
+  local active_dir = cli_profile and skills.target_for_profile(cli_profile, project_root) or nil
+  if active_dir then
+    add_dir(active_dir)
+  end
+
   local required = skills.collect({ include_runtime = true })
   local missing = false
-  for _, t in ipairs(targets) do
+  for _, dir in ipairs(target_dirs) do
     for _, sk in ipairs(required) do
-      if vim.fn.filereadable(t.dir .. "/" .. sk.name .. "/SKILL.md") ~= 1 then
+      if vim.fn.filereadable(dir .. "/" .. sk.name .. "/SKILL.md") ~= 1 then
         missing = true
         break
       end
@@ -83,16 +103,22 @@ function M.ensure_skill_ready(skill_name)
       break
     end
   end
+
+  local link_err = nil
   if missing then
-    local ok_link, res = pcall(skills.link, { scope = "detected", include_runtime = true })
-    if ok_link and type(res) == "table" then
+    local ok_link, res = pcall(skills.link, { target_dirs = target_dirs, include_runtime = true })
+    if not ok_link then
+      link_err = tostring(res)
+      vim.notify("agent-powers: skill install failed: " .. link_err, vim.log.levels.ERROR)
+    elseif type(res) == "table" then
       local installed = (res.linked or 0) + (res.fallback_copied or 0)
       if installed > 0 then
         vim.notify(
           ("agent-powers: installed %d skill(s) for detected CLI Agent(s)"):format(installed),
           vim.log.levels.INFO
         )
-      elseif type(res.conflicts) == "table" and #res.conflicts > 0 then
+      end
+      if type(res.conflicts) == "table" and #res.conflicts > 0 then
         vim.notify(
           ("agent-powers: %d existing skill path(s) skipped (run :AgentPowersLinkSkills! to replace)"):format(#res.conflicts),
           vim.log.levels.WARN
@@ -100,7 +126,21 @@ function M.ensure_skill_ready(skill_name)
       end
     end
   end
-  return vim.fn.filereadable(skill_file(skill_name)) == 1
+
+  local check_dirs = active_dir and { active_dir } or target_dirs
+  for _, dir in ipairs(check_dirs) do
+    local dest_file = dir .. "/" .. skill_name .. "/SKILL.md"
+    if vim.fn.filereadable(dest_file) ~= 1 then
+      local msg = ("skill '%s' is not ready at %s%s (run :AgentPowersLinkSkills! to install)"):format(
+        tostring(skill_name),
+        dest_file,
+        link_err and (": " .. link_err) or ""
+      )
+      return false, msg
+    end
+  end
+
+  return true, nil
 end
 
 ---Resolve the effective execution mode (`simple` | `preset`) for `workflow`.
@@ -239,7 +279,12 @@ function M.launch(workflow, opts)
     end
   end
 
-  M.ensure_skill_ready(def.skill)
+  local skill_ok, skill_err = M.ensure_skill_ready(def.skill, cli_profile, root)
+  if not skill_ok then
+    local msg = skill_err or ("required skill '" .. tostring(def.skill) .. "' is not installed")
+    vim.notify("agent-powers: " .. msg, vim.log.levels.ERROR)
+    return nil, msg, plan
+  end
 
   local ok_ab, ab = pcall(require, "agent-buffer")
   if not (ok_ab and type(ab) == "table" and type(ab.spawn) == "function") then

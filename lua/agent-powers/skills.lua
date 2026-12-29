@@ -184,6 +184,20 @@ function M.targets(scope, project_root)
   return out
 end
 
+---Return the primary skill directory read by a specific CLI profile.
+---@param profile_name? string
+---@param project_root? string
+---@return string
+function M.target_for_profile(profile_name, project_root)
+  local scope = "agents"
+  if profile_name == "claude" then
+    scope = "claude"
+  elseif profile_name == "agy" or profile_name == "gemini" then
+    scope = "gemini"
+  end
+  return M.targets(scope, project_root)[1].dir
+end
+
 ---Sync built-in SKILL.md files safely.
 ---Skips existing files with differing content unless opts.force == true (which backs up first).
 ---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }

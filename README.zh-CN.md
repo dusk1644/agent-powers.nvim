@@ -53,7 +53,7 @@
 
 | 命令 | 说明 |
 |---|---|
-| `:AgentPowersPresets` | 打开 3 窗格悬浮角色预设面板（仅管 `SDD` / `Audit`：`1 Workflow`、`2 Mode`、`3 Roles` 与 Skill 软链） |
+| `:AgentPowersPresets` | 打开 3 窗格悬浮角色预设面板（支持 `SDD`、`Audit`、`Wiki`：`1 Workflow`、`2 Mode`、`3 Roles` 与 Skill 软链，`Wiki` 为单 Agent） |
 | `:AgentPowersLaunch <wf> [mode] [args]` | 预填当前 CLI 原生 Skill 命令（`/sdd [preset] `、`/audit [simple] `、`/wiki `，不自动发送），等待输入具体需求 |
 | `:AgentPowersLinkSkills[!] [scope]` | 以 Junction/软链共享安装内置 Skills（`sdd`、`audit`、`wiki`、`engineering-principles` 及 `agent-buffer.nvim` 的 `buffer`，默认 `detected` 自动扫描本机 CLI；支持 `all`/`agents`/`claude`/`gemini`/`project`，`!` 先备份再替换冲突） |
 | `:AgentPowersSyncSkills[!] [scope]` | 复制同步内置 Skills（默认 `detected`，支持 `all`/`agents`/`claude`/`gemini`/`project`；`!` 先备份再覆盖修改冲突） |
