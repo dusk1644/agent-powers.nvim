@@ -72,7 +72,16 @@ M.effective_mode = launcher.effective_mode
 ---@return table
 function M.sync_skills(opts)
   local res = skills.sync(opts)
-  if #res.conflicts > 0 then
+  if type(res.failed) == "table" and #res.failed > 0 then
+    notify(
+      ("synced %d file(s), failed to write %d file(s): %s"):format(
+        res.copied,
+        #res.failed,
+        table.concat(res.failed, ", ")
+      ),
+      vim.log.levels.ERROR
+    )
+  elseif #res.conflicts > 0 then
     notify(
       ("synced %d file(s), skipped %d modified conflict(s) (use :AgentPowersSyncSkills! to backup & overwrite): %s"):format(
         res.copied,
@@ -93,7 +102,16 @@ end
 ---@return table
 function M.link_skills(opts)
   local res = skills.link(opts)
-  if #res.conflicts > 0 then
+  if type(res.failed) == "table" and #res.failed > 0 then
+    notify(
+      ("linked %d skill(s), failed to write %d file(s): %s"):format(
+        res.linked,
+        #res.failed,
+        table.concat(res.failed, ", ")
+      ),
+      vim.log.levels.ERROR
+    )
+  elseif #res.conflicts > 0 then
     notify(
       ("linked %d skill(s), skipped %d conflict(s) (use :AgentPowersLinkSkills! to backup & link): %s"):format(
         res.linked,

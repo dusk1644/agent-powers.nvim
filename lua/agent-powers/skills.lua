@@ -201,7 +201,7 @@ end
 ---Sync built-in SKILL.md files safely.
 ---Skips existing files with differing content unless opts.force == true (which backs up first).
 ---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
----@return { copied: integer, skipped: integer, conflicts: string[], backed_up: string[], targets: string[], skills: string[] }
+---@return { copied: integer, skipped: integer, conflicts: string[], failed: string[], backed_up: string[], targets: string[], skills: string[] }
 function M.sync(opts)
   opts = opts or {}
   local skills = M.collect(opts)
@@ -219,6 +219,7 @@ function M.sync(opts)
   local copied = 0
   local skipped = 0
   local conflicts = {}
+  local failed = {}
   local backed_up = {}
   local skill_names = {}
   for _, sk in ipairs(skills) do
@@ -238,16 +239,24 @@ function M.sync(opts)
         conflicts[#conflicts + 1] = dest_file
       else
         if vim.fn.isdirectory(dest_dir) == 0 then
-          vim.fn.mkdir(dest_dir, "p")
+          pcall(vim.fn.mkdir, dest_dir, "p")
         end
+        local backup_ok = true
         if dst_data ~= nil and opts.force then
           local bak = dest_file .. ".bak." .. os.date("%Y%m%d%H%M%S")
           if write_atomic(bak, dst_data) then
             backed_up[#backed_up + 1] = bak
+          else
+            backup_ok = false
+            failed[#failed + 1] = dest_file
           end
         end
-        if write_atomic(dest_file, src_data) then
-          copied = copied + 1
+        if backup_ok then
+          if write_atomic(dest_file, src_data) then
+            copied = copied + 1
+          else
+            failed[#failed + 1] = dest_file
+          end
         end
       end
     end
@@ -257,6 +266,7 @@ function M.sync(opts)
     copied = copied,
     skipped = skipped,
     conflicts = conflicts,
+    failed = failed,
     backed_up = backed_up,
     targets = dirs,
     skills = skill_names,
@@ -273,7 +283,7 @@ end
 ---or Symlinks (POSIX) so editing the canonical `SKILL.md` updates every CLI Agent at once.
 ---Never silently overwrites existing user directories unless `opts.force == true`.
 ---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
----@return { linked: integer, skipped: integer, conflicts: string[], backed_up: string[], fallback_copied: integer, targets: string[], skills: string[] }
+---@return { linked: integer, skipped: integer, conflicts: string[], failed: string[], backed_up: string[], fallback_copied: integer, targets: string[], skills: string[] }
 function M.link(opts)
   opts = opts or {}
   local uv = vim.uv or vim.loop
@@ -293,6 +303,7 @@ function M.link(opts)
   local skipped = 0
   local fallback_copied = 0
   local conflicts = {}
+  local failed = {}
   local backed_up = {}
   local skill_names = {}
   for _, sk in ipairs(skills) do
@@ -301,7 +312,7 @@ function M.link(opts)
 
   for _, target_root in ipairs(dirs) do
     if vim.fn.isdirectory(target_root) == 0 then
-      vim.fn.mkdir(target_root, "p")
+      pcall(vim.fn.mkdir, target_root, "p")
     end
     for _, skill in ipairs(skills) do
       local src_dir = normalize(vim.fs.dirname(skill.source))
@@ -335,10 +346,13 @@ function M.link(opts)
           linked = linked + 1
         else
           -- Graceful fallback to atomic copy when filesystem disallows links/junctions
-          vim.fn.mkdir(dest_dir, "p")
+          pcall(vim.fn.mkdir, dest_dir, "p")
           local src_data = read_binary(skill.source) or ""
-          if write_atomic(dest_dir .. "/SKILL.md", src_data) then
+          local dest_file = dest_dir .. "/SKILL.md"
+          if write_atomic(dest_file, src_data) then
             fallback_copied = fallback_copied + 1
+          else
+            failed[#failed + 1] = dest_file
           end
         end
       end
@@ -349,6 +363,7 @@ function M.link(opts)
     linked = linked,
     skipped = skipped,
     conflicts = conflicts,
+    failed = failed,
     backed_up = backed_up,
     fallback_copied = fallback_copied,
     targets = dirs,

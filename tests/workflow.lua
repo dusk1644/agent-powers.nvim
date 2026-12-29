@@ -226,6 +226,18 @@ local ok_test, test_err = pcall(function()
   end
   assert_true(saw_installed and saw_conflict, "partial install + conflict notifies BOTH installed count and conflict warning")
 
+  -- 4c. Same-second concurrent audit launches receive distinct report paths
+  local _, err_a1, plan_a1 = ap.launch("audit", { root = tmp_proj, mode = "simple", dry_run = true })
+  local _, err_a2, plan_a2 = ap.launch("audit", { root = tmp_proj, mode = "simple", dry_run = true })
+  assert_eq(err_a1, nil, "first dry-run audit succeeds")
+  assert_eq(err_a2, nil, "second dry-run audit succeeds")
+  assert_true(
+    type(plan_a1.env.AVIM_AUDIT_PATH) == "string"
+      and type(plan_a2.env.AVIM_AUDIT_PATH) == "string"
+      and plan_a1.env.AVIM_AUDIT_PATH ~= plan_a2.env.AVIM_AUDIT_PATH,
+    "concurrent audits launched within the same second get unique AVIM_AUDIT_PATH values"
+  )
+
   -- 5. Safe skill sync & live-link (includes 4 built-in skills + sibling agent-buffer `buffer` skill)
   local builtin_only = skills.builtin()
   assert_eq(#builtin_only, 4, "agent-powers ships 4 focused skills (audit, engineering-principles, sdd, wiki)")
@@ -234,6 +246,28 @@ local ok_test, test_err = pcall(function()
 
   local sync1 = skills.sync({ target_dirs = { tmp_skills }, include_runtime = true })
   assert_eq(sync1.copied, 5, "initial sync copies all 5 bundled skills (sdd, audit, wiki, engineering-principles, buffer)")
+  assert_eq(#sync1.failed, 0, "successful sync reports zero failed paths")
+
+  -- Unwritable destination (file blocking target directory) reports failed paths and ERROR notification
+  local blocking_file = vim.fn.tempname()
+  vim.fn.writefile({ "block" }, blocking_file)
+  local sync_err_msgs = {}
+  local orig_notify_s = vim.notify
+  vim.notify = function(msg, level)
+    sync_err_msgs[#sync_err_msgs + 1] = { msg = tostring(msg), level = level }
+  end
+  local sync_fail = ap.sync_skills({ target_dirs = { blocking_file }, only = "sdd" })
+  vim.notify = orig_notify_s
+  vim.fn.delete(blocking_file)
+  assert_eq(sync_fail.copied, 0, "failed sync does not count unwritable file as copied")
+  assert_eq(#sync_fail.failed, 1, "failed sync records failed target path")
+  local saw_sync_err = false
+  for _, n in ipairs(sync_err_msgs) do
+    if n.level == vim.log.levels.ERROR and n.msg:find("failed to write", 1, true) then
+      saw_sync_err = true
+    end
+  end
+  assert_true(saw_sync_err, "sync_skills emits ERROR notification when file write fails")
 
   local custom_skill = tmp_skills .. "/sdd/SKILL.md"
   vim.fn.writefile({ "# My custom user skill" }, custom_skill)
@@ -241,6 +275,24 @@ local ok_test, test_err = pcall(function()
   local sync2 = skills.sync({ target_dirs = { tmp_skills }, include_runtime = true })
   assert_eq(#sync2.conflicts, 1, "modified skill reported as conflict instead of overwritten")
   assert_eq(vim.fn.readfile(custom_skill)[1], "# My custom user skill", "user modification preserved")
+
+  -- Force sync aborts overwrite and preserves custom skill if backup write fails
+  local now_ts = os.time()
+  local bak_blockers = {
+    custom_skill .. ".bak." .. os.date("%Y%m%d%H%M%S", now_ts),
+    custom_skill .. ".bak." .. os.date("%Y%m%d%H%M%S", now_ts + 1),
+  }
+  for _, bd in ipairs(bak_blockers) do
+    vim.fn.mkdir(bd, "p")
+  end
+  local sync_bak_fail = skills.sync({ target_dirs = { tmp_skills }, only = "sdd", force = true })
+  for _, bd in ipairs(bak_blockers) do
+    vim.fn.delete(bd, "rf")
+  end
+  assert_eq(sync_bak_fail.copied, 0, "force sync does not overwrite when backup fails")
+  assert_eq(#sync_bak_fail.backed_up, 0, "failed backup is not recorded in backed_up")
+  assert_eq(#sync_bak_fail.failed, 1, "failed backup records target skill in failed")
+  assert_eq(vim.fn.readfile(custom_skill)[1], "# My custom user skill", "custom skill preserved intact when backup fails")
 
   local sync3 = skills.sync({ target_dirs = { tmp_skills }, include_runtime = true, force = true })
   assert_eq(sync3.copied, 1, "force sync updates conflicting skill")

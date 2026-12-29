@@ -124,6 +124,10 @@ function M.ensure_skill_ready(skill_name, cli_profile, project_root)
           vim.log.levels.WARN
         )
       end
+      if type(res.failed) == "table" and #res.failed > 0 then
+        link_err = "write failed: " .. table.concat(res.failed, ", ")
+        vim.notify("agent-powers: failed to write skill file(s): " .. table.concat(res.failed, ", "), vim.log.levels.ERROR)
+      end
     end
   end
 
@@ -181,13 +185,24 @@ local function find_matching_live_buf(cli_profile, root, mode, role)
   return best and best.bufnr or nil
 end
 
-local function next_audit_report_path(root)
+local reserved_audit_paths = {}
+
+local function next_audit_report_path(root, opts)
+  opts = opts or {}
   local storage = config.options.audit_storage or config.defaults.audit_storage or "state"
   local dir = storage == "project" and state.normalize(root) or state.audit_dir_path(root)
-  if vim.fn.isdirectory(dir) == 0 then
+  if opts.mkdir ~= false and vim.fn.isdirectory(dir) == 0 then
     vim.fn.mkdir(dir, "p")
   end
-  return dir .. "/audit-" .. os.date("%Y%m%d-%H%M%S") .. ".md"
+  local stem = dir .. "/audit-" .. os.date("%Y%m%d-%H%M%S")
+  local cand = stem .. ".md"
+  local seq = 1
+  while reserved_audit_paths[state.path_key(cand)] or vim.fn.filereadable(cand) == 1 do
+    seq = seq + 1
+    cand = ("%s-%d.md"):format(stem, seq)
+  end
+  reserved_audit_paths[state.path_key(cand)] = true
+  return cand
 end
 
 ---Launch a workflow using a concise CLI-native Skill invocation (`/sdd`, `$sdd`, `/audit`, `/wiki`).
@@ -233,12 +248,8 @@ function M.launch(workflow, opts)
     AVIM_WORKFLOW_MODE = mode,
     AVIM_PROFILE = active_profile,
   }
-  if workflow == "audit" and not opts.dry_run then
-    env.AVIM_AUDIT_PATH = next_audit_report_path(root)
-  elseif workflow == "audit" then
-    local storage = config.options.audit_storage or config.defaults.audit_storage or "state"
-    local dir = storage == "project" and root or state.audit_dir_path(root)
-    env.AVIM_AUDIT_PATH = dir .. "/audit-" .. os.date("%Y%m%d-%H%M%S") .. ".md"
+  if workflow == "audit" then
+    env.AVIM_AUDIT_PATH = next_audit_report_path(root, { mkdir = not opts.dry_run })
   end
 
   local should_submit = opts.submit == true
