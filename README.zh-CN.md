@@ -10,7 +10,7 @@
 
 ---
 
-**`agent-powers.nvim`** 将经过真实工程闭环打磨的方法论沉淀为短名 CLI Agent **Skills**（`sdd`、`audit`、`wiki`、`engineering-principles`），并搭配轻量 Neovim 启动器、3 窗格悬浮角色编排器以及基于 `agent-buffer.nvim` 的物理零上下文隔离。
+**`agent-powers.nvim`** 将经过真实工程闭环打磨的方法论沉淀为短名 CLI Agent **Skills**（`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`），并搭配轻量 Neovim 启动器、声明式用户自定义工作流（`workflow.json` + `SKILL.md`）、3 窗格悬浮角色编排器以及基于 `agent-buffer.nvim` 的物理零上下文隔离。
 
 - **宿主只负责优雅启动，Skill 定义工程方法论，CLI Agent 执行工作。**
 - **默认人工把关**：`:AgentPowersLaunch` 始终以 `submit = false` 预填最短原生 Skill 命令（`/sdd [preset] `、`$audit [simple] `、`/wiki `），等你补充或确认后再按回车；Skill 在真相文档与审计结论处主动停下交由人审阅。
@@ -55,7 +55,7 @@
 |---|---|
 | `:AgentPowersPresets` | 打开 3 窗格悬浮角色预设面板（支持 `SDD`、`Audit`、`Wiki`：`1 Workflow`、`2 Mode`、`3 Roles` 与 Skill 软链，`Wiki` 为单 Agent） |
 | `:AgentPowersLaunch <wf> [mode] [args]` | 预填当前 CLI 原生 Skill 命令（`/sdd [preset] `、`/audit [simple] `、`/wiki `，不自动发送），等待输入具体需求 |
-| `:AgentPowersLinkSkills[!] [scope]` | 以 Junction/软链共享安装内置 Skills（`sdd`、`audit`、`wiki`、`engineering-principles` 及 `agent-buffer.nvim` 的 `buffer`，默认 `detected` 自动扫描本机 CLI；支持 `all`/`agents`/`claude`/`gemini`/`project`，`!` 先备份再替换冲突） |
+| `:AgentPowersLinkSkills[!] [scope]` | 以 Junction/软链共享安装内置 Skills（`sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer` 及用户自定义工作流，默认 `detected` 自动扫描本机 CLI；支持 `all`/`agents`/`claude`/`gemini`/`project`，`!` 先备份再替换冲突） |
 | `:AgentPowersSyncSkills[!] [scope]` | 复制同步内置 Skills（默认 `detected`，支持 `all`/`agents`/`claude`/`gemini`/`project`；`!` 先备份再覆盖修改冲突） |
 | `:checkhealth agent-powers` | 检查 Runtime、角色映射、异构审计配对、续聊参数自检、Skills 状态与审计隔离目录 |
 

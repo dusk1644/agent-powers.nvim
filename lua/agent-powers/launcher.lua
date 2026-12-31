@@ -21,7 +21,10 @@ M.CLI_PREFIX = {
   codex = "$",
 }
 
-local function skill_file(skill_name)
+local function skill_file(skill_name, def)
+  if type(def) == "table" and type(def.skill_path) == "string" and def.skill_path ~= "" then
+    return def.skill_path
+  end
   return skills.plugin_root() .. "/skills/" .. skill_name .. "/SKILL.md"
 end
 
@@ -35,7 +38,7 @@ end
 ---@param mode? "simple"|"preset"
 ---@return string
 function M.format_invoke(workflow, cli_profile, args, mode)
-  local def = M.WORKFLOWS[workflow]
+  local def = config.get_workflow(workflow)
   local skill_name = def and def.skill or tostring(workflow)
   local trimmed = type(args) == "string" and vim.trim(args) or ""
   local allow_tag = (not def) or def.supports_mode ~= false
@@ -57,7 +60,7 @@ function M.format_invoke(workflow, cli_profile, args, mode)
     end
     return prefix .. skill_name .. " "
   end
-  local path = skill_file(skill_name)
+  local path = skill_file(skill_name, def)
   if body ~= "" then
     return ("Use skill `%s` (%s): %s"):format(skill_name, path, body)
   end
@@ -163,7 +166,7 @@ function M.effective_mode(workflow, explicit_mode)
   return config.options.mode == "simple" and "simple" or "preset"
 end
 
-local function find_matching_live_buf(cli_profile, root, mode, role)
+local function find_matching_live_buf(workflow, cli_profile, root, mode, role)
   local ok_ab, ab = pcall(require, "agent-buffer")
   if not (ok_ab and type(ab.list) == "function") then
     return nil
@@ -172,10 +175,11 @@ local function find_matching_live_buf(cli_profile, root, mode, role)
   local best = nil
   for _, item in ipairs(ab.list()) do
     if item.status == "running" and item.profile == cli_profile and vim.api.nvim_buf_is_valid(item.bufnr) then
+      local same_wf = vim.b[item.bufnr].avim_workflow == workflow
       local same_root = item.cwd and state.path_key(item.cwd) == want_key
       local same_mode = vim.b[item.bufnr].avim_workflow_mode == mode
       local same_role = vim.b[item.bufnr].avim_agent_role == role
-      if same_root and same_mode and same_role then
+      if same_wf and same_root and same_mode and same_role then
         if not best or (item.started_at or 0) > (best.started_at or 0) then
           best = item
         end
@@ -211,9 +215,9 @@ end
 ---@return integer|nil bufnr, string|nil err, table|nil plan
 function M.launch(workflow, opts)
   opts = opts or {}
-  local def = M.WORKFLOWS[workflow]
+  local def, def_err = config.get_workflow(workflow)
   if not def then
-    local msg = ("unknown workflow '%s' (available: %s)"):format(tostring(workflow), table.concat(config.list_workflows(), ", "))
+    local msg = def_err or ("unknown workflow '%s'"):format(tostring(workflow))
     vim.notify("agent-powers: " .. msg, vim.log.levels.ERROR)
     return nil, msg, nil
   end
@@ -307,7 +311,7 @@ function M.launch(workflow, opts)
   -- Reuse a matching live main session (same cwd, mode & role) so repeated workflow calls stay continuous.
   -- Default `submit = false` prefills the Skill command and waits for the user to type their request and press Enter.
   if not is_fresh and opts.reuse ~= false then
-    local live_buf = find_matching_live_buf(cli_profile, root, mode, role)
+    local live_buf = find_matching_live_buf(workflow, cli_profile, root, mode, role)
     if live_buf then
       plan.reused = true
       vim.b[live_buf].avim_workflow = workflow

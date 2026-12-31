@@ -3,6 +3,7 @@
 -- plus sibling/loaded agent-buffer runtime skills (`buffer`), targeting detected CLI Agent
 -- skill roots cleanly without silently overwriting user-modified SKILL.md files.
 
+local config = require("agent-powers.config")
 local paths = require("agent-powers.paths")
 local runtime = require("agent-powers.runtime")
 local state = require("agent-powers.state")
@@ -86,8 +87,37 @@ function M.runtime_skills()
   return scan_skills_in(ab_root .. "/skills")
 end
 
----List skills to install (agent-powers built-ins, plus agent-buffer runtime skills when `include_runtime ~= false`).
----@param opts? { include_runtime?: boolean, only?: string|string[], extra_skills?: { name: string, source: string }[] }
+---List skills declared in configured `extra_skill_dirs` (e.g. host skills like `avim`).
+---@return { name: string, source: string }[]
+function M.extra_dir_skills()
+  local dirs = type(config.options.extra_skill_dirs) == "table" and config.options.extra_skill_dirs or {}
+  local out = {}
+  for _, dir in ipairs(dirs) do
+    for _, sk in ipairs(scan_skills_in(dir)) do
+      out[#out + 1] = sk
+    end
+  end
+  return out
+end
+
+---List skills discovered from declarative User Workflows (`<user_workflows_dir>/<name>/SKILL.md`).
+---@return { name: string, source: string }[]
+function M.user_workflow_skills()
+  local res = config.validate_user_workflows()
+  local out = {}
+  for _, wf in ipairs(res.ordered or {}) do
+    if type(wf.skill) == "string" and type(wf.skill_path) == "string" then
+      out[#out + 1] = {
+        name = wf.skill,
+        source = wf.skill_path,
+      }
+    end
+  end
+  return out
+end
+
+---List skills to install (bundled, runtime, configured extra dirs, and user workflows).
+---@param opts? { include_runtime?: boolean, include_extra?: boolean, include_user?: boolean, only?: string|string[], extra_skills?: { name: string, source: string }[] }
 ---@return { name: string, source: string }[]
 function M.collect(opts)
   opts = opts or {}
@@ -104,6 +134,12 @@ function M.collect(opts)
   push(M.builtin())
   if opts.include_runtime ~= false then
     push(M.runtime_skills())
+  end
+  if opts.include_extra ~= false then
+    push(M.extra_dir_skills())
+  end
+  if opts.include_user ~= false then
+    push(M.user_workflow_skills())
   end
   if type(opts.extra_skills) == "table" then
     push(opts.extra_skills)

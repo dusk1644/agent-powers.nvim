@@ -10,7 +10,7 @@ Built strictly on top of [agent-buffer.nvim](https://github.com/dusk1644/agent-b
 
 ---
 
-**`agent-powers.nvim`** packages battle-tested engineering methodology as short-name CLI Agent **Skills** (`sdd`, `audit`, `wiki`, `engineering-principles`) paired with a lightweight Neovim launcher, a 3-pane floating Role Composer, and physical fresh-context isolation via `agent-buffer.nvim`.
+**`agent-powers.nvim`** packages battle-tested engineering methodology as short-name CLI Agent **Skills** (`sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`) paired with a lightweight Neovim launcher, declarative User Workflows (`workflow.json` + `SKILL.md`), a 3-pane floating Role Composer, and physical fresh-context isolation via `agent-buffer.nvim`.
 
 - **Host launches cleanly; Skills carry the methodology; the CLI Agent does the work.**
 - **Human-in-the-loop by default**: `:AgentPowersLaunch` always prefills the shortest native Skill invocation (`/sdd [preset] `, `$audit [simple] `, `/wiki `) with `submit = false` so you inspect or refine the request before pressing Enter, and the skills stop at truth docs / findings for human review.
@@ -55,7 +55,7 @@ Built strictly on top of [agent-buffer.nvim](https://github.com/dusk1644/agent-b
 |---|---|
 | `:AgentPowersPresets` | Open the 3-pane floating Workflow Role Composer (`SDD`, `Audit` & `Wiki`: pick Workflow, Mode, assign CLI roles, edit role notes, `Prepare`) |
 | `:AgentPowersLaunch <wf> [mode] [args]` | Prepare `sdd`, `audit`, or `wiki` by prefilling the native CLI Skill invocation (`/sdd [preset] `, `/audit [simple] `, `/wiki `) without auto-submitting |
-| `:AgentPowersLinkSkills[!] [scope]` | Live-link bundled skills (`sdd`, `audit`, `wiki`, `engineering-principles`, plus `buffer` from `agent-buffer.nvim`) via Junction/Symlink (`detected` default, `all`, `agents`, `claude`, `gemini`, `project`; `!` backs up & replaces conflicts) |
+| `:AgentPowersLinkSkills[!] [scope]` | Live-link bundled skills (`sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`, `buffer`, plus any User Workflows) via Junction/Symlink (`detected` default, `all`, `agents`, `claude`, `gemini`, `project`; `!` backs up & replaces conflicts) |
 | `:AgentPowersSyncSkills[!] [scope]` | Copy-sync bundled skills safely (`detected` default, `all`, `agents`, `claude`, `gemini`, `project`; `!` backs up & overwrites modified files) |
 | `:checkhealth agent-powers` | Verify runtime, role resolution, heterogeneous auditor pairing, resume-flag hygiene, bundled skills, and audit storage |
 

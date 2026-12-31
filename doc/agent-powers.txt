@@ -40,6 +40,10 @@ Built-in native-Skill workflows:
                     cross-linked `wiki/` + `INDEX.md`, using Git history/diff
                     for incremental sync).
 
+  User Workflows    `<user_workflows_dir>/<name>/workflow.json` + `SKILL.md`
+                    Declarative user-defined workflows authored with `/workflow`
+                    and linked alongside bundled skills.
+
 ==============================================================================
 3. COMMANDS                                            *agent-powers-commands*
 
@@ -70,6 +74,8 @@ Built-in native-Skill workflows:
       helper = "Search & assist",
       auditor = "Review & guard",
     },
+    user_workflows_dir = nil,   -- optional dir of <name>/workflow.json + SKILL.md
+    extra_skill_dirs = {},      -- optional extra parent dirs of <name>/SKILL.md
   })
 
 Native Skill launches export `AVIM_AGENT_ROLE`, `AVIM_WORKFLOW`,

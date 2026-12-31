@@ -16,11 +16,25 @@ local M = {}
 
 local active_session = nil
 
-local WORKFLOW_ITEMS = {
-  { id = "sdd", name = "SDD", tag = "/sdd", supports_mode = true },
-  { id = "audit", name = "Audit", tag = "/audit", supports_mode = true },
-  { id = "wiki", name = "Wiki", tag = "/wiki", supports_mode = false },
-}
+local function build_workflow_items()
+  local items = {
+    { id = "sdd", name = "SDD", tag = "/sdd", supports_mode = true, builtin = true },
+    { id = "audit", name = "Audit", tag = "/audit", supports_mode = true, builtin = true },
+    { id = "wiki", name = "Wiki", tag = "/wiki", supports_mode = false, builtin = true },
+  }
+  local user = config.validate_user_workflows()
+  for _, wf in ipairs(user.ordered or {}) do
+    items[#items + 1] = {
+      id = wf.name,
+      name = wf.label,
+      tag = "/" .. wf.skill,
+      supports_mode = wf.supports_mode == true,
+      role = wf.role,
+      builtin = false,
+    }
+  end
+  return items
+end
 
 local MODE_ITEMS = {
   { id = "preset", name = "Preset", sub = "Role team" },
@@ -61,6 +75,7 @@ local function ensure_highlights()
   local accent = lp and (lp.ui_primary or lp.green_bright or lp.gold) or nil
   local muted = lp and lp.muted or nil
   local dim_border = lp and lp.border or nil
+  local float_bg = lp and lp.surface or nil
   local bg_bar = lp and (lp.bg_alt or lp.surface) or nil
   local fg_main = lp and lp.fg or nil
 
@@ -70,26 +85,26 @@ local function ensure_highlights()
   end
 
   if accent then
-    def("AgentPowersCompBorderActive", { fg = accent })
-    def("AgentPowersCompTitleActive", { fg = accent, bold = true })
+    def("AgentPowersCompBorderActive", { fg = accent, bg = float_bg })
+    def("AgentPowersCompTitleActive", { fg = accent, bg = float_bg, bold = true })
     def("AgentPowersCompSelected", { fg = accent, bold = true })
   else
-    def("AgentPowersCompBorderActive", { link = pick_hl("AVimTitle", "DiagnosticOk", "Title") })
-    def("AgentPowersCompTitleActive", { link = pick_hl("AVimTitle", "Title") })
+    def("AgentPowersCompBorderActive", { link = pick_hl("AVimFloatBorderActive", "AVimTitle", "DiagnosticOk", "Title") })
+    def("AgentPowersCompTitleActive", { link = pick_hl("AVimFloatTitle", "AVimTitle", "Title") })
     def("AgentPowersCompSelected", { link = pick_hl("AVimTitle", "DiagnosticOk", "Title") })
   end
 
   if dim_border then
-    def("AgentPowersCompBorderDim", { fg = dim_border })
+    def("AgentPowersCompBorderDim", { fg = dim_border, bg = float_bg })
   else
-    def("AgentPowersCompBorderDim", { link = pick_hl("AVimCardBorder", "FloatBorder") })
+    def("AgentPowersCompBorderDim", { link = pick_hl("AVimFloatBorder", "AVimCardBorder", "FloatBorder") })
   end
 
   if muted then
-    def("AgentPowersCompTitleDim", { fg = muted })
+    def("AgentPowersCompTitleDim", { fg = muted, bg = float_bg })
     def("AgentPowersCompMuted", { fg = muted })
   else
-    def("AgentPowersCompTitleDim", { link = pick_hl("AVimMuted", "Comment") })
+    def("AgentPowersCompTitleDim", { link = pick_hl("AVimFloatFooter", "AVimMuted", "Comment") })
     def("AgentPowersCompMuted", { link = pick_hl("AVimMuted", "Comment") })
   end
 
@@ -192,8 +207,9 @@ function M.open(opts)
     and active_session.wins.wf and vim.api.nvim_win_is_valid(active_session.wins.wf)
     and active_session.bufs.wf and vim.api.nvim_buf_is_valid(active_session.bufs.wf)
   then
+    active_session.wf_items = build_workflow_items()
     if type(opts.workflow) == "string" and opts.workflow ~= "" then
-      for i, item in ipairs(WORKFLOW_ITEMS) do
+      for i, item in ipairs(active_session.wf_items) do
         if item.id == opts.workflow then
           active_session.wf_idx = i
           active_session.mode_idx = item.supports_mode == false and 1 or (launcher.effective_mode(item.id) == "simple" and 2 or 1)
@@ -229,7 +245,7 @@ function M.open(opts)
 
   local card_border = (vim.fn.exists("+winborder") == 1 and type(vim.o.winborder) == "string" and vim.o.winborder ~= "")
       and vim.o.winborder
-    or "single"
+    or "solid"
   local function open_card(buf, cfg, title, enter)
     local w = vim.api.nvim_open_win(buf, enter == true, {
       relative = "editor",
@@ -270,15 +286,14 @@ function M.open(opts)
   vim.wo[wins.footer].winhighlight = "Normal:AgentPowersCompFooter,NormalFloat:AgentPowersCompFooter"
   vim.wo[wins.footer].cursorline = false
 
+  local wf_items = build_workflow_items()
   local init_wf = opts.workflow or config.options.default_workflow or "sdd"
-  if init_wf ~= "sdd" and init_wf ~= "audit" and init_wf ~= "wiki" then
-    init_wf = "sdd"
-  end
 
   local session = {
     bufs = bufs,
     wins = wins,
     prev_win = prev_win,
+    wf_items = wf_items,
     focus = 1,
     wf_idx = 1,
     mode_idx = 1,
@@ -288,13 +303,13 @@ function M.open(opts)
     role_rows = {},
     closing = false,
   }
-  for i, item in ipairs(WORKFLOW_ITEMS) do
+  for i, item in ipairs(session.wf_items) do
     if item.id == init_wf then
       session.wf_idx = i
       break
     end
   end
-  local init_item = WORKFLOW_ITEMS[session.wf_idx] or WORKFLOW_ITEMS[1]
+  local init_item = session.wf_items[session.wf_idx] or session.wf_items[1]
   if init_item.supports_mode == false then
     session.mode_idx = 1
   else
@@ -345,7 +360,7 @@ function M.open(opts)
   end
 
   local function selected_wf()
-    return WORKFLOW_ITEMS[session.wf_idx] or WORKFLOW_ITEMS[1]
+    return session.wf_items[session.wf_idx] or session.wf_items[1]
   end
 
   local function visible_modes()
@@ -398,7 +413,7 @@ function M.open(opts)
     local lines, spans = { "" }, {}
     session.wf_rows = {}
     local cur_id = selected_wf().id
-    for i, item in ipairs(WORKFLOW_ITEMS) do
+    for i, item in ipairs(session.wf_items) do
       local is_sel = (item.id == cur_id)
       local dot = is_sel and "●" or "○"
       lines[#lines + 1] = ("  %s %s"):format(dot, item.name)
@@ -406,7 +421,7 @@ function M.open(opts)
       spans[#spans + 1] = { row = #lines, hl = is_sel and "AgentPowersCompSelected" or "Normal" }
       lines[#lines + 1] = "    " .. item.tag
       spans[#spans + 1] = { row = #lines, hl = "AgentPowersCompMuted" }
-      if i < #WORKFLOW_ITEMS then
+      if i < #session.wf_items then
         lines[#lines + 1] = ""
       end
     end
@@ -679,7 +694,7 @@ function M.open(opts)
 
     local function step(delta)
       if idx == 1 then
-        session.wf_idx = ((session.wf_idx - 1 + delta) % #WORKFLOW_ITEMS) + 1
+        session.wf_idx = ((session.wf_idx - 1 + delta) % #session.wf_items) + 1
         local wf = selected_wf()
         session.mode_idx = wf.supports_mode == false and 1 or (launcher.effective_mode(wf.id) == "simple" and 2 or 1)
         session.role_idx = math.max(1, math.min(#visible_roles(), session.role_idx))

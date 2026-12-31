@@ -238,14 +238,14 @@ local ok_test, test_err = pcall(function()
     "concurrent audits launched within the same second get unique AVIM_AUDIT_PATH values"
   )
 
-  -- 5. Safe skill sync & live-link (includes 4 built-in skills + sibling agent-buffer `buffer` skill)
+  -- 5. Safe skill sync & live-link (includes 5 built-in skills + sibling agent-buffer `buffer` skill)
   local builtin_only = skills.builtin()
-  assert_eq(#builtin_only, 4, "agent-powers ships 4 focused skills (audit, engineering-principles, sdd, wiki)")
+  assert_eq(#builtin_only, 5, "agent-powers ships 5 focused skills (audit, engineering-principles, sdd, wiki, workflow)")
   local all_bundled = skills.collect({ include_runtime = true })
-  assert_eq(#all_bundled, 5, "collect({ include_runtime = true }) includes agent-buffer's buffer skill")
+  assert_eq(#all_bundled, 6, "collect({ include_runtime = true }) includes agent-buffer's buffer skill")
 
   local sync1 = skills.sync({ target_dirs = { tmp_skills }, include_runtime = true })
-  assert_eq(sync1.copied, 5, "initial sync copies all 5 bundled skills (sdd, audit, wiki, engineering-principles, buffer)")
+  assert_eq(sync1.copied, 6, "initial sync copies all 6 bundled skills (sdd, audit, wiki, workflow, engineering-principles, buffer)")
   assert_eq(#sync1.failed, 0, "successful sync reports zero failed paths")
 
   -- Unwritable destination (file blocking target directory) reports failed paths and ERROR notification
@@ -300,17 +300,47 @@ local ok_test, test_err = pcall(function()
 
   local tmp_link_skills = vim.fn.tempname()
   local link1 = skills.link({ target_dirs = { tmp_link_skills }, include_runtime = true })
-  assert_eq(link1.linked + link1.fallback_copied, 5, "skills.link installs all 5 bundled skills")
+  assert_eq(link1.linked + link1.fallback_copied, 6, "skills.link installs all 6 bundled skills")
   local link_st = skills.status(tmp_link_skills, { include_runtime = true })
-  assert_eq(#link_st, 5, "skills.status reports all 5 linked skills")
+  assert_eq(#link_st, 6, "skills.status reports all 6 linked skills")
   assert_eq(link_st[1].installed, true, "linked skill is installed")
   assert_eq(link_st[1].up_to_date, true, "linked skill is up to date")
-  if link1.linked == 5 then
+  if link1.linked == 6 then
     assert_eq(link_st[1].linked, true, "skills.status detects live junction/symlink")
     local link2 = skills.link({ target_dirs = { tmp_link_skills }, include_runtime = true })
-    assert_eq(link2.skipped, 5, "skills.link is idempotent on already-linked directories")
+    assert_eq(link2.skipped, 6, "skills.link is idempotent on already-linked directories")
   end
   vim.fn.delete(tmp_link_skills, "rf")
+
+  -- 5b. Declarative User Workflows: discovery, schema validation, built-in shadowing guard, and multi-CLI skill linking
+  local tmp_uwf = vim.fn.tempname()
+  vim.fn.mkdir(tmp_uwf .. "/db-check", "p")
+  vim.fn.writefile({
+    '{"label":"DB Check","description":"Verify migrations","role":"auditor","fresh":true,"supports_mode":false,"layout":"agent"}',
+  }, tmp_uwf .. "/db-check/workflow.json")
+  vim.fn.writefile({ "---", "name: db-check", "description: DB check", "---", "# DB Check" }, tmp_uwf .. "/db-check/SKILL.md")
+  vim.fn.mkdir(tmp_uwf .. "/sdd", "p")
+  vim.fn.writefile({ '{"label":"Hijack SDD"}' }, tmp_uwf .. "/sdd/workflow.json")
+  vim.fn.writefile({ "# Hijack" }, tmp_uwf .. "/sdd/SKILL.md")
+  local ap_cfg = require("agent-powers.config")
+  local rep = ap_cfg.validate_user_workflows(tmp_uwf)
+  assert_true(rep.workflows["db-check"] ~= nil, "valid user workflow discovered")
+  assert_eq(rep.workflows["db-check"].builtin, false, "user workflow marked builtin=false")
+  assert_eq(rep.workflows["sdd"], nil, "built-in workflow 'sdd' cannot be shadowed")
+  assert_eq(#rep.errors, 1, "shadowing built-in reports explicit validation error")
+  vim.fn.delete(tmp_uwf .. "/sdd", "rf")
+  ap.configure({ user_workflows_dir = tmp_uwf })
+  local _, err_uwf, plan_uwf = ap.launch("db-check", { root = tmp_proj, dry_run = true })
+  assert_eq(err_uwf, nil, "user workflow dry_run launch succeeds")
+  assert_eq(plan_uwf.fresh, true, "user workflow honors fresh=true")
+  assert_eq(plan_uwf.invoke, "$db-check ", "user workflow formats CLI-native invocation without mode tag")
+  local tmp_uwf_link = vim.fn.tempname()
+  local ulink = skills.link({ target_dirs = { tmp_uwf_link }, include_runtime = true })
+  assert_eq(ulink.linked + ulink.fallback_copied, 7, "skills.link includes user workflow SKILL.md alongside 6 bundled skills")
+  assert_eq(vim.fn.filereadable(tmp_uwf_link .. "/db-check/SKILL.md"), 1, "user workflow SKILL.md linked into CLI skill dir")
+  ap.configure({ user_workflows_dir = vim.NIL })
+  vim.fn.delete(tmp_uwf, "rf")
+  vim.fn.delete(tmp_uwf_link, "rf")
 
   -- 6. 3-Pane Floating Workflow Composer (SDD, Audit & Wiki at bottom with Simple-only + 1 selectable Agent)
   runtime.available_profiles = function() return { "agy", "claude", "codex" }, "agy" end
