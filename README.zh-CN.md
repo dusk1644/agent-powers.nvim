@@ -97,6 +97,7 @@ Lua 辅助入口：`require("agent-powers").wiki_init({ root = ... })` 用于初
    - **后台预热 + 回车武装**：打开 Latchkey 时 Neovim 先静默预热 Watcher TUI（敲需求期间 **0 token** 消耗），按下首轮回车瞬间经一次性 `<CR>` 钩子武装上岗，连 Doer 第一步读 `SKILL.md` 的授权弹窗也能无缝接管、零死锁。
    - **只点单次放行、红线 Fail-Closed**：Watcher 严格按 `auto` / `allow_all` / `conservative` 策略只选 **Allow once / Yes**（绝不点永久“Always allow”）；遇到 `rm -rf`、`git push`、凭据密钥、越界写文件或架构歧义立即停下记录原因，留给人类拍板。
    - **单步验收接力 + 阅后即焚日志**：每步先验证真实 diff 与测试再推下一步；Watcher 独占写入仓库外隔离的 Handoff Log，退出 Latchkey 时询问 **Discard (delete)** 或 **Save as...**（直接 `:qa` 时自动清理，不留垃圾）。
+   - *实践建议*：把无需交互确认即可直接执行 shell 命令的 CLI（如搭配快速模型的 `pi`）指派给 `watcher`，可避免值班员自身触发嵌套权限弹窗并降低响应延迟。
 3. **务实实质性与四档分诊** — 内置 `engineering-principles`、`sdd`、`audit` Skills 要求所有发现必须有真实代码证据与实际影响，严禁为极端理论边缘场景堆砌“解药比病更毒”的防御样板。
 4. **100% 复用 Runtime 与 CLI 解耦元数据** — 所有终端 Buffer、CLI 进程、`skill_prefix` / `skill_dir` 元数据与跨 Agent RPC（`$AGENT_BUFFER_CLI`）完全经由 `agent-buffer.nvim` 公开 API 运行，零重复实现、零 CLI 硬编码耦合。
 5. **统一环境变量契约** — 原生 Skill 启动时注入 `AVIM_AGENT_ROLE`、`AVIM_WORKFLOW`、`AVIM_WORKFLOW_MODE`、`AVIM_PROFILE`、`AVIM_AUDIT_PATH`（`/audit` 专用）及 `AVIM_LATCHKEY_{DOER,WATCHER,POLICY,MAX_STEPS,LOG}`（`/latchkey` 专用）；配合 aVim 时还会经 `agent-buffer.set_env` 注入 `AVIM_ROLES_FILE` 与 `AVIM_ROLE_{MAIN,WORKER,HELPER,AUDITOR}`（独立使用时自动回退 `AGENT_BUFFER_PROFILE`）。
