@@ -64,13 +64,27 @@ function M.check()
     end
   end
 
-  health.start("Bundled Skills")
+  health.start("Skills & User Workflows")
+  local user_wf = config.validate_user_workflows()
+  if #user_wf.ordered > 0 then
+    local unames = {}
+    for _, wf in ipairs(user_wf.ordered) do
+      unames[#unames + 1] = wf.name
+    end
+    health.ok(("User workflows (%d): %s (%s)"):format(#unames, table.concat(unames, ", "), config.user_workflows_dir()))
+  else
+    health.info("No user workflows configured in " .. config.user_workflows_dir())
+  end
+  for _, werr in ipairs(user_wf.errors or {}) do
+    health.error("Invalid user workflow: " .. tostring(werr))
+  end
+
   local bundled = skills.collect({ include_runtime = true })
   local names = {}
   for _, sk in ipairs(bundled) do
     names[#names + 1] = sk.name
   end
-  health.ok(("Bundled skills (%d): %s"):format(#bundled, table.concat(names, ", ")))
+  health.ok(("Discovered skills (%d): %s"):format(#bundled, table.concat(names, ", ")))
   for _, target in ipairs(skills.targets("detected")) do
     local statuses = skills.status(target.dir, { include_runtime = true })
     local up = 0

@@ -18,6 +18,57 @@ local VALID_LAYOUTS = {
   tree = true,
 }
 
+local VALID_WORKFLOW_KEYS = {
+  label = true,
+  description = true,
+  role = true,
+  fresh = true,
+  supports_mode = true,
+  layout = true,
+  docs = true,
+}
+
+-- Reserved built-in and runtime skill names that user workflows must not shadow.
+local RESERVED_SKILL_NAMES = {
+  sdd = true,
+  audit = true,
+  wiki = true,
+  workflow = true,
+  ["engineering-principles"] = true,
+  buffer = true,
+}
+
+local function is_safe_relative_path(path)
+  if path:match("^[/\\]") or path:match("^%a:") then
+    return false
+  end
+  for seg in path:gsub("\\", "/"):gmatch("[^/]+") do
+    if seg == ".." then
+      return false
+    end
+  end
+  return true
+end
+
+local function collect_reserved_names()
+  local reserved = vim.deepcopy(RESERVED_SKILL_NAMES)
+  for name in pairs(M.WORKFLOWS) do
+    reserved[name] = true
+  end
+  local extra_dirs = type(M.options.extra_skill_dirs) == "table" and M.options.extra_skill_dirs or {}
+  for _, dir in ipairs(extra_dirs) do
+    if type(dir) == "string" and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
+      for _, file in ipairs(vim.fn.glob(dir .. "/*/SKILL.md", false, true)) do
+        local sk_name = vim.fs.basename(vim.fs.dirname(state.normalize(file)))
+        if sk_name and sk_name ~= "" then
+          reserved[sk_name] = true
+        end
+      end
+    end
+  end
+  return reserved
+end
+
 -- Built-in native-Skill workflows (`sdd`, `audit`, `wiki`). Immutable and never shadowed by user workflows.
 M.WORKFLOWS = {
   sdd = {
@@ -153,6 +204,8 @@ function M.validate_user_workflows(dir)
   end
   table.sort(names)
 
+  local reserved_names = collect_reserved_names()
+
   for _, name in ipairs(names) do
     local sub = root .. "/" .. name
     local meta_file = sub .. "/workflow.json"
@@ -167,8 +220,8 @@ function M.validate_user_workflows(dir)
       out.errors[#out.errors + 1] = ("%s: invalid workflow name (expected lowercase [a-z][a-z0-9_-]*)"):format(name)
       goto continue
     end
-    if M.WORKFLOWS[name] ~= nil then
-      out.errors[#out.errors + 1] = ("%s: cannot shadow built-in workflow '%s'"):format(meta_file, name)
+    if reserved_names[name] then
+      out.errors[#out.errors + 1] = ("%s: cannot shadow reserved built-in workflow or skill '%s'"):format(meta_file, name)
       goto continue
     end
     if not has_meta then
@@ -191,8 +244,24 @@ function M.validate_user_workflows(dir)
       goto continue
     end
 
+    local unknown_keys = {}
+    for k in pairs(raw) do
+      if not VALID_WORKFLOW_KEYS[k] then
+        unknown_keys[#unknown_keys + 1] = tostring(k)
+      end
+    end
+    if #unknown_keys > 0 then
+      table.sort(unknown_keys)
+      out.errors[#out.errors + 1] = ("%s: unknown workflow.json key(s): %s"):format(meta_file, table.concat(unknown_keys, ", "))
+      goto continue
+    end
+
     if type(raw.label) ~= "string" or vim.trim(raw.label) == "" then
       out.errors[#out.errors + 1] = ("%s: 'label' must be a non-empty string"):format(meta_file)
+      goto continue
+    end
+    if raw.description ~= nil and type(raw.description) ~= "string" then
+      out.errors[#out.errors + 1] = ("%s: 'description' must be a string"):format(meta_file)
       goto continue
     end
     local role = raw.role ~= nil and raw.role or "main"
@@ -214,6 +283,10 @@ function M.validate_user_workflows(dir)
       goto continue
     end
     local docs = nil
+    if layout == "docs" and raw.docs == nil then
+      out.errors[#out.errors + 1] = ("%s: 'docs' is required when layout == 'docs'"):format(meta_file)
+      goto continue
+    end
     if raw.docs ~= nil then
       if layout ~= "docs" then
         out.errors[#out.errors + 1] = ("%s: 'docs' is only valid when layout == 'docs'"):format(meta_file)
@@ -229,7 +302,12 @@ function M.validate_user_workflows(dir)
           out.errors[#out.errors + 1] = ("%s: 'docs' entries must be non-empty strings"):format(meta_file)
           goto continue
         end
-        docs[#docs + 1] = vim.trim(d)
+        local trimmed_doc = vim.trim(d)
+        if not is_safe_relative_path(trimmed_doc) then
+          out.errors[#out.errors + 1] = ("%s: 'docs' entry '%s' must be a relative path inside the project"):format(meta_file, trimmed_doc)
+          goto continue
+        end
+        docs[#docs + 1] = trimmed_doc
       end
     end
 

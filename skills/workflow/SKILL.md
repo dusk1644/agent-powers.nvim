@@ -16,7 +16,7 @@ Before creating a Workflow, briefly verify whether a plain Skill is simpler:
 ## 2. Clarify Requirements Concisely (One Round)
 
 Ask or confirm only what is missing:
-1. **Name & Label**: lowercase id (`^[a-z][a-z0-9_-]*$`, must NOT be `sdd`, `audit`, or `wiki`) and short display label.
+1. **Name & Label**: lowercase id (`^[a-z][a-z0-9_-]*$`, must NOT shadow reserved built-in workflows/skills: `sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`, `buffer`, or any installed host skill) and short display label.
 2. **Goal & Inputs**: what problem it solves, what inputs/files it inspects, and what outputs it produces.
 3. **Human Gates**: where the Agent must pause for human approval (keep Human-in-the-Loop).
 4. **Execution Metadata**:
@@ -30,7 +30,7 @@ Ask or confirm only what is missing:
 Determine `<USER_WORKFLOWS_DIR>` in this exact order:
 1. `$AVIM_USER_WORKFLOWS_DIR` (exported automatically inside aVim sessions).
 2. `$AVIM_ROOT/lua/user/workflows` (if `$AVIM_ROOT` is set).
-3. `~/.config/nvim/agent-powers/workflows` (standalone Neovim default; ask once if unsure).
+3. `stdpath("config")/agent-powers/workflows` (standalone Neovim default: `~/.config/nvim/agent-powers/workflows` on Linux/macOS, `%LOCALAPPDATA%\nvim\agent-powers\workflows` on Windows; ask once if unsure).
 
 **Hard Rules**:
 - NEVER edit built-in skills (`sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`) or core plugin source.
@@ -41,7 +41,7 @@ Determine `<USER_WORKFLOWS_DIR>` in this exact order:
 
 Create `<USER_WORKFLOWS_DIR>/<name>/`:
 
-1. **`workflow.json`** (strict machine-validated metadata):
+1. **`workflow.json`** (strict machine-validated metadata — only the 7 keys `label`, optional `description`, `role`, `fresh`, `supports_mode`, `layout`, and optional relative-path `docs` are allowed; unknown keys are rejected):
    ```json
    {
      "label": "Release Check",

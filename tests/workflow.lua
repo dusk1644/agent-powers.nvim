@@ -39,11 +39,13 @@ local ok_test, test_err = pcall(function()
   local skills = require("agent-powers.skills")
   local state = require("agent-powers.state")
 
+  local empty_uwf = tmp_state .. "/empty_workflows"
   ap.setup({
     roles = {
       main = "claude",
       auditor = nil,
     },
+    user_workflows_dir = empty_uwf,
   })
 
   -- 1. Profile resolution: heterogeneous auditor, single-profile fallback, non-runnable explicit role, and per-call roles override
@@ -84,7 +86,7 @@ local ok_test, test_err = pcall(function()
 
   -- 3. Dry-run planning: zero disk side effects, heterogeneous audit & solo profile routing, state vs project audit storage
   runtime.available_profiles = function() return { "claude", "codex" }, "claude" end
-  ap.setup({ roles = { main = "claude" }, profile = "collaborative", audit_storage = "state" })
+  ap.setup({ roles = { main = "claude" }, profile = "collaborative", audit_storage = "state", user_workflows_dir = empty_uwf })
 
   local _, err_bad, plan_bad = ap.launch("nonexistent_wf", { root = tmp_proj, dry_run = true })
   assert_true(type(err_bad) == "string" and err_bad:find("unknown workflow", 1, true) ~= nil, "unknown workflow rejected")
@@ -312,39 +314,80 @@ local ok_test, test_err = pcall(function()
   end
   vim.fn.delete(tmp_link_skills, "rf")
 
-  -- 5b. Declarative User Workflows: discovery, schema validation, built-in shadowing guard, and multi-CLI skill linking
+  -- 5b. Declarative User Workflows: discovery, strict schema validation, reserved-name guard, completion, and multi-CLI skill linking
   local tmp_uwf = vim.fn.tempname()
+  local tmp_extra_sk = vim.fn.tempname()
+  vim.fn.mkdir(tmp_extra_sk .. "/host-skill", "p")
+  vim.fn.writefile({ "# Host skill" }, tmp_extra_sk .. "/host-skill/SKILL.md")
   vim.fn.mkdir(tmp_uwf .. "/db-check", "p")
   vim.fn.writefile({
     '{"label":"DB Check","description":"Verify migrations","role":"auditor","fresh":true,"supports_mode":false,"layout":"agent"}',
   }, tmp_uwf .. "/db-check/workflow.json")
   vim.fn.writefile({ "---", "name: db-check", "description: DB check", "---", "# DB Check" }, tmp_uwf .. "/db-check/SKILL.md")
-  vim.fn.mkdir(tmp_uwf .. "/sdd", "p")
-  vim.fn.writefile({ '{"label":"Hijack SDD"}' }, tmp_uwf .. "/sdd/workflow.json")
-  vim.fn.writefile({ "# Hijack" }, tmp_uwf .. "/sdd/SKILL.md")
+  for _, bad_name in ipairs({ "sdd", "workflow", "engineering-principles", "buffer", "host-skill" }) do
+    vim.fn.mkdir(tmp_uwf .. "/" .. bad_name, "p")
+    vim.fn.writefile({ '{"label":"Hijack"}' }, tmp_uwf .. "/" .. bad_name .. "/workflow.json")
+    vim.fn.writefile({ "# Hijack" }, tmp_uwf .. "/" .. bad_name .. "/SKILL.md")
+  end
+  vim.fn.mkdir(tmp_uwf .. "/bad-key", "p")
+  vim.fn.writefile({ '{"label":"Bad Key","support_mode":true}' }, tmp_uwf .. "/bad-key/workflow.json")
+  vim.fn.writefile({ "# Bad Key" }, tmp_uwf .. "/bad-key/SKILL.md")
+  vim.fn.mkdir(tmp_uwf .. "/bad-doc", "p")
+  vim.fn.writefile({ '{"label":"Bad Doc","layout":"docs","docs":["../secret.md"]}' }, tmp_uwf .. "/bad-doc/workflow.json")
+  vim.fn.writefile({ "# Bad Doc" }, tmp_uwf .. "/bad-doc/SKILL.md")
   local ap_cfg = require("agent-powers.config")
+  ap.configure({ extra_skill_dirs = { tmp_extra_sk } })
   local rep = ap_cfg.validate_user_workflows(tmp_uwf)
   assert_true(rep.workflows["db-check"] ~= nil, "valid user workflow discovered")
   assert_eq(rep.workflows["db-check"].builtin, false, "user workflow marked builtin=false")
-  assert_eq(rep.workflows["sdd"], nil, "built-in workflow 'sdd' cannot be shadowed")
-  assert_eq(#rep.errors, 1, "shadowing built-in reports explicit validation error")
-  vim.fn.delete(tmp_uwf .. "/sdd", "rf")
+  for _, bad_name in ipairs({ "sdd", "workflow", "engineering-principles", "buffer", "host-skill", "bad-key", "bad-doc" }) do
+    assert_eq(rep.workflows[bad_name], nil, "invalid or reserved workflow rejected: " .. bad_name)
+  end
+  assert_eq(#rep.errors, 7, "reserved names, unknown key, and traversal doc path all report explicit errors")
+  ap.configure({ extra_skill_dirs = {} })
+  for _, bad_name in ipairs({ "sdd", "workflow", "engineering-principles", "buffer", "host-skill", "bad-key", "bad-doc" }) do
+    vim.fn.delete(tmp_uwf .. "/" .. bad_name, "rf")
+  end
+  vim.fn.delete(tmp_extra_sk, "rf")
   ap.configure({ user_workflows_dir = tmp_uwf })
   local _, err_uwf, plan_uwf = ap.launch("db-check", { root = tmp_proj, dry_run = true })
   assert_eq(err_uwf, nil, "user workflow dry_run launch succeeds")
   assert_eq(plan_uwf.fresh, true, "user workflow honors fresh=true")
   assert_eq(plan_uwf.invoke, "$db-check ", "user workflow formats CLI-native invocation without mode tag")
+  local launch_comp = vim.fn.getcompletion("AgentPowersLaunch ", "cmdline")
+  assert_true(vim.tbl_contains(launch_comp, "db-check"), ":AgentPowersLaunch completion includes valid user workflows")
   local tmp_uwf_link = vim.fn.tempname()
   local ulink = skills.link({ target_dirs = { tmp_uwf_link }, include_runtime = true })
   assert_eq(ulink.linked + ulink.fallback_copied, 7, "skills.link includes user workflow SKILL.md alongside 6 bundled skills")
   assert_eq(vim.fn.filereadable(tmp_uwf_link .. "/db-check/SKILL.md"), 1, "user workflow SKILL.md linked into CLI skill dir")
-  ap.configure({ user_workflows_dir = vim.NIL })
+  ap.configure({ user_workflows_dir = empty_uwf })
   vim.fn.delete(tmp_uwf, "rf")
   vim.fn.delete(tmp_uwf_link, "rf")
 
+  -- 5c. Deterministic Wiki vault scaffolding (`ap.wiki_init`)
+  local tmp_wiki = vim.fn.tempname()
+  vim.fn.mkdir(tmp_wiki, "p")
+  local wiki_git_done = nil
+  local ok_wi, wi_root = ap.wiki_init({
+    root = tmp_wiki,
+    silent = true,
+    on_git_done = function(ok_g) wiki_git_done = ok_g end,
+  })
+  assert_eq(ok_wi, true, "ap.wiki_init returns true")
+  assert_eq(wi_root, state.normalize(tmp_wiki), "ap.wiki_init returns normalized root")
+  assert_eq(vim.fn.isdirectory(tmp_wiki .. "/raw"), 1, "ap.wiki_init creates raw/")
+  assert_eq(vim.fn.isdirectory(tmp_wiki .. "/wiki"), 1, "ap.wiki_init creates wiki/")
+  assert_eq(vim.fn.filereadable(tmp_wiki .. "/INDEX.md"), 1, "ap.wiki_init creates INDEX.md")
+  vim.wait(3000, function() return wiki_git_done ~= nil end, 20)
+  if vim.fn.executable("git") == 1 then
+    assert_eq(wiki_git_done, true, "ap.wiki_init initializes git repository asynchronously")
+    assert_eq(vim.fn.isdirectory(tmp_wiki .. "/.git"), 1, "ap.wiki_init created .git directory")
+  end
+  vim.fn.delete(tmp_wiki, "rf")
+
   -- 6. 3-Pane Floating Workflow Composer (SDD, Audit & Wiki at bottom with Simple-only + 1 selectable Agent)
   runtime.available_profiles = function() return { "agy", "claude", "codex" }, "agy" end
-  ap.setup({ roles = { main = "agy", wiki = nil }, mode = "preset" })
+  ap.setup({ roles = { main = "agy", wiki = nil }, mode = "preset", user_workflows_dir = empty_uwf })
 
   -- Wiki resolves to main by default and honors dedicated roles.wiki override without altering main
   local _, err_wiki_def, plan_wiki_def = ap.launch("wiki", { root = tmp_proj, dry_run = true })

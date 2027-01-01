@@ -59,7 +59,7 @@ TW="${TW#spawned }"
 "$AGENT_BUFFER_CLI" read "$TW" --lines 100
 ```
 
-- Pass `--visible` to `spawn` when the user wants to watch a helper/worker live in a split (it also auto-appears in the Agent Pane Group Winbar!).
+- Always spawn helpers/workers in the background (**do NOT pass `--visible`** unless the user explicitly asks to open a split) — background Agents automatically appear in the Agent Pane Group Winbar with live status indicators and can be switched with `[g`/`]g` or click.
 - Keep every role bounded (1 focused round per step, zero recursive spawning, zero endless auto-chat).
 
 ## Clarify → Specify → Confirm

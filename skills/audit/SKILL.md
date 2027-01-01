@@ -39,7 +39,7 @@ T2="${T2#spawned }"
 "$AGENT_BUFFER_CLI" read "$T2" --lines 100
 ```
 
-- Pass `--visible` to `spawn` when the user wants to watch helper passes live (they also appear in the Agent Pane Group Winbar).
+- Always spawn audit helper passes in the background (**do NOT pass `--visible`** unless the user explicitly asks to open a split) — background passes automatically appear in the Agent Pane Group Winbar with live status indicators.
 - **Auditor Verification Gate**: Never blindly copy helper findings into the final report — confirm each `file:line` claim yourself and drop false positives or pedantic nitpicks. Helpers never edit files or spawn sub-agents.
 
 ## Three Observation Layers

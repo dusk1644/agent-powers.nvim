@@ -45,9 +45,27 @@ Built strictly on top of [agent-buffer.nvim](https://github.com/dusk1644/agent-b
       helper = "Search & assist",
       auditor = "Review & guard",
     },
+    user_workflows_dir = nil,    -- optional dir of <name>/workflow.json + SKILL.md (defaults to stdpath("config")/agent-powers/workflows)
+    extra_skill_dirs = {},       -- optional extra parent dirs of <name>/SKILL.md to link alongside bundled skills
   },
 }
 ```
+
+## Declarative User Workflows (`workflow.json` + `SKILL.md`)
+
+Place `<name>/workflow.json` + `<name>/SKILL.md` under `user_workflows_dir` (or author interactively via `/workflow`). Allowed `workflow.json` keys (unknown keys are rejected; reserved names `sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`, `buffer`, and skills in `extra_skill_dirs` cannot be shadowed):
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `label` *(required)* | `string` | — | Short display name |
+| `description` | `string` | `"User workflow (<layout>)"` | Optional one-line summary |
+| `role` | `string` | `"main"` | `"main"` \| `"worker"` \| `"helper"` \| `"auditor"` \| `"wiki"` |
+| `fresh` | `boolean` | `false` | Launch in a fresh isolated session (`fresh = true`) |
+| `supports_mode` | `boolean` | `false` | Enable `preset` / `simple` mode selection |
+| `layout` | `string` | `"agent"` | Host layout hint: `"agent"` \| `"docs"` \| `"tree"` |
+| `docs` | `string[]` | `nil` | Required non-empty list of project-relative paths when `layout == "docs"` |
+
+Lua helper: `require("agent-powers").wiki_init({ root = ... })` deterministically scaffolds `raw/`, `wiki/`, `INDEX.md`, and initializes Git for a Wiki vault.
 
 ## Commands
 

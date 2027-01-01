@@ -58,8 +58,12 @@ local ok_test, test_err = pcall(function()
     )
   end
 
-  -- 2. Workflow validation & healthcheck error reporting
-  ap.setup({ default_workflow = "missing_workflow_xyz" })
+  -- 2. Workflow validation & healthcheck error reporting (including malformed user workflow.json)
+  local bad_uwf = tmp_state .. "/bad_user_wfs"
+  vim.fn.mkdir(bad_uwf .. "/broken", "p")
+  vim.fn.writefile({ '{"label":"Broken","typo_field":1}' }, bad_uwf .. "/broken/workflow.json")
+  vim.fn.writefile({ "# Broken" }, bad_uwf .. "/broken/SKILL.md")
+  ap.setup({ default_workflow = "missing_workflow_xyz", user_workflows_dir = bad_uwf })
   local bad_wf, bad_err = config.get_workflow("missing_workflow_xyz")
   assert_eq(bad_wf, nil, "get_workflow returns nil for unknown workflow")
   assert_true(type(bad_err) == "string" and bad_err:find("unknown workflow", 1, true) ~= nil, "get_workflow returns descriptive error")
@@ -75,9 +79,11 @@ local ok_test, test_err = pcall(function()
   }
   health.check()
   vim.health = orig_health
-  assert_true(table.concat(health_errors, "\n"):find("missing_workflow_xyz", 1, true) ~= nil, "healthcheck reports invalid default_workflow")
+  local health_err_text = table.concat(health_errors, "\n")
+  assert_true(health_err_text:find("missing_workflow_xyz", 1, true) ~= nil, "healthcheck reports invalid default_workflow")
+  assert_true(health_err_text:find("typo_field", 1, true) ~= nil, "healthcheck reports invalid workflow.json errors")
 
-  ap.setup({})
+  ap.setup({ user_workflows_dir = tmp_state .. "/empty_user_wfs" })
   assert_eq(#ap.workflows(), 3, "workflows() exposes built-in sdd, audit, wiki")
 
   -- 3. Atomic write safety & path normalization invariants

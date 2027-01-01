@@ -52,72 +52,22 @@ local WIKI_ROLE_ITEMS = {
   { id = "wiki", name = "Agent", default_note = "Wiki vault & sync", editable = true },
 }
 
-local function pick_hl(...)
-  for i = 1, select("#", ...) do
-    local name = select(i, ...)
-    if vim.fn.hlexists(name) == 1 then
-      return name
-    end
-  end
-  return "Normal"
-end
-
 local function ensure_highlights()
-  local lp = nil
-  local ok_l, loong = pcall(require, "loong")
-  if ok_l and type(loong) == "table" and type(loong.active_palette) == "function" then
-    local p = loong.active_palette()
-    if type(p) == "table" then
-      lp = p
-    end
-  end
-
-  local accent = lp and (lp.ui_primary or lp.green_bright or lp.gold) or nil
-  local muted = lp and lp.muted or nil
-  local dim_border = lp and lp.border or nil
-  local float_bg = lp and lp.surface or nil
-  local bg_bar = lp and (lp.bg_alt or lp.surface) or nil
-  local fg_main = lp and lp.fg or nil
-
   local function def(name, spec)
     spec.default = true
     vim.api.nvim_set_hl(0, name, spec)
   end
 
-  if accent then
-    def("AgentPowersCompBorderActive", { fg = accent, bg = float_bg })
-    def("AgentPowersCompTitleActive", { fg = accent, bg = float_bg, bold = true })
-    def("AgentPowersCompSelected", { fg = accent, bold = true })
-  else
-    def("AgentPowersCompBorderActive", { link = pick_hl("AVimFloatBorderActive", "AVimTitle", "DiagnosticOk", "Title") })
-    def("AgentPowersCompTitleActive", { link = pick_hl("AVimFloatTitle", "AVimTitle", "Title") })
-    def("AgentPowersCompSelected", { link = pick_hl("AVimTitle", "DiagnosticOk", "Title") })
-  end
-
-  if dim_border then
-    def("AgentPowersCompBorderDim", { fg = dim_border, bg = float_bg })
-  else
-    def("AgentPowersCompBorderDim", { link = pick_hl("AVimFloatBorder", "AVimCardBorder", "FloatBorder") })
-  end
-
-  if muted then
-    def("AgentPowersCompTitleDim", { fg = muted, bg = float_bg })
-    def("AgentPowersCompMuted", { fg = muted })
-  else
-    def("AgentPowersCompTitleDim", { link = pick_hl("AVimFloatFooter", "AVimMuted", "Comment") })
-    def("AgentPowersCompMuted", { link = pick_hl("AVimMuted", "Comment") })
-  end
-
-  if bg_bar and fg_main then
-    def("AgentPowersCompFooter", { fg = muted or fg_main, bg = bg_bar })
-    def("AgentPowersCompFooterKey", { fg = accent or fg_main, bg = bg_bar, bold = true })
-  else
-    def("AgentPowersCompFooter", { link = pick_hl("AVimStatusBarMuted", "StatusLine") })
-    def("AgentPowersCompFooterKey", { link = pick_hl("AVimKey", "Title") })
-  end
-
-  def("AgentPowersCompReady", { link = pick_hl("AVimBadgeActive", "DiagnosticOk") })
-  def("AgentPowersCompWarn", { link = pick_hl("AVimBadgeGate", "WarningMsg") })
+  def("AgentPowersCompBorderActive", { link = "Title" })
+  def("AgentPowersCompTitleActive", { link = "FloatTitle" })
+  def("AgentPowersCompSelected", { link = "Title" })
+  def("AgentPowersCompBorderDim", { link = "FloatBorder" })
+  def("AgentPowersCompTitleDim", { link = "Comment" })
+  def("AgentPowersCompMuted", { link = "Comment" })
+  def("AgentPowersCompFooter", { link = "StatusLine" })
+  def("AgentPowersCompFooterKey", { link = "Title" })
+  def("AgentPowersCompReady", { link = "DiagnosticOk" })
+  def("AgentPowersCompWarn", { link = "WarningMsg" })
 end
 
 local function pad(str, width)
@@ -245,7 +195,7 @@ function M.open(opts)
 
   local card_border = (vim.fn.exists("+winborder") == 1 and type(vim.o.winborder) == "string" and vim.o.winborder ~= "")
       and vim.o.winborder
-    or "solid"
+    or "rounded"
   local function open_card(buf, cfg, title, enter)
     local w = vim.api.nvim_open_win(buf, enter == true, {
       relative = "editor",
@@ -337,10 +287,12 @@ function M.open(opts)
         pcall(vim.api.nvim_win_close, w, true)
       end
     end
+    local cur_win = vim.api.nvim_get_current_win()
+    local was_inside = cur_win == wins.wf or cur_win == wins.mode or cur_win == wins.roles or cur_win == wins.footer
     if active_session == session then
       active_session = nil
     end
-    if session.prev_win and vim.api.nvim_win_is_valid(session.prev_win) then
+    if was_inside and session.prev_win and vim.api.nvim_win_is_valid(session.prev_win) then
       pcall(vim.api.nvim_set_current_win, session.prev_win)
     end
   end
@@ -371,8 +323,21 @@ function M.open(opts)
   end
 
   local function visible_roles()
-    if selected_wf().supports_mode == false then
-      return WIKI_ROLE_ITEMS
+    local wf = selected_wf()
+    if wf.supports_mode == false then
+      if wf.id == "wiki" then
+        return WIKI_ROLE_ITEMS
+      end
+      local r = wf.role or "main"
+      for _, item in ipairs(ROLE_ITEMS) do
+        if item.id == r then
+          return { item }
+        end
+      end
+      if r == "wiki" then
+        return WIKI_ROLE_ITEMS
+      end
+      return { ROLE_ITEMS[1] }
     end
     return ROLE_ITEMS
   end
@@ -469,19 +434,12 @@ function M.open(opts)
       local assigned = type(roles_cfg[item.id]) == "string" and roles_cfg[item.id] ~= "" and roles_cfg[item.id] or nil
       local resolved = assigned
       if not resolved then
-        if item.id == "main" then
-          resolved = default_prof or runnable[1]
-        elseif item.id == "wiki" then
-          resolved = (type(roles_cfg.main) == "string" and roles_cfg.main ~= "" and roles_cfg.main) or default_prof or runnable[1]
-        elseif not is_simple then
-          local main_id = (type(roles_cfg.main) == "string" and roles_cfg.main) or default_prof or runnable[1]
-          for _, r in ipairs(runnable) do
-            if r ~= main_id then
-              resolved = r
-              break
-            end
-          end
-          resolved = resolved or main_id
+        local active_profile = tostring(config.options.profile or "collaborative")
+        local main_id = runtime.resolve_profile("main", nil, { profile = active_profile })
+        if item.id == "auditor" and not is_simple and active_profile ~= "solo" then
+          resolved = runtime.resolve_profile("auditor", main_id, { profile = active_profile })
+        elseif item.id == "main" or item.id == "wiki" or not is_simple then
+          resolved = runtime.resolve_profile(item.id, nil, { profile = active_profile })
         end
       end
 
@@ -517,17 +475,21 @@ function M.open(opts)
   end
 
   local function redraw_footer()
-    local bundled = skills.collect({ include_runtime = true })
-    local targets = skills.targets("detected")
-    local installed = 0
-    if targets[1] then
-      for _, st in ipairs(skills.status(targets[1].dir, { include_runtime = true })) do
-        if st.installed then
-          installed = installed + 1
+    local sk_desc = session.sk_desc
+    if not sk_desc then
+      local bundled = skills.collect({ include_runtime = true })
+      local targets = skills.targets("detected")
+      local installed = 0
+      if targets[1] then
+        for _, st in ipairs(skills.status(targets[1].dir, { include_runtime = true })) do
+          if st.installed then
+            installed = installed + 1
+          end
         end
       end
+      sk_desc = installed == #bundled and ("skills " .. installed .. "/" .. #bundled) or "link skills"
+      session.sk_desc = sk_desc
     end
-    local sk_desc = installed == #bundled and ("skills " .. installed .. "/" .. #bundled) or "link skills"
     local segs = session.focus == 3
         and {
           { "h/l", "panes" },

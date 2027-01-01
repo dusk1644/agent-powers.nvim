@@ -6,6 +6,7 @@ local commands = require("agent-powers.commands")
 local config = require("agent-powers.config")
 local launcher = require("agent-powers.launcher")
 local skills = require("agent-powers.skills")
+local state = require("agent-powers.state")
 
 local M = {}
 
@@ -13,15 +14,15 @@ local function notify(msg, level)
   vim.notify("agent-powers: " .. msg, level or vim.log.levels.INFO)
 end
 
----List available built-in native-Skill workflows with metadata.
----@return { name: string, label: string, skill: string, role: string, fresh: boolean, supports_mode: boolean, description: string }[]
+---List available built-in and valid declarative User Workflows with metadata (single disk scan).
+---@return table[]
 function M.workflows()
+  local all = config.all_workflows()
+  local names = vim.tbl_keys(all)
+  table.sort(names)
   local out = {}
-  for _, name in ipairs(config.list_workflows()) do
-    local wf = config.get_workflow(name)
-    if wf then
-      out[#out + 1] = wf
-    end
+  for _, name in ipairs(names) do
+    out[#out + 1] = vim.deepcopy(all[name])
   end
   return out
 end
@@ -66,6 +67,77 @@ end
 
 M.format_invoke = launcher.format_invoke
 M.effective_mode = launcher.effective_mode
+
+local function resolve_git_exe()
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if ok_ab and type(ab) == "table" and type(ab.resolve_cmd) == "function" then
+    local exe = ab.resolve_cmd("git")
+    if exe then
+      return exe
+    end
+  end
+  if vim.fn.executable("git") == 1 then
+    return vim.fn.exepath("git")
+  end
+  return nil
+end
+
+---Deterministically scaffold a Git-backed Wiki vault (`raw/`, `wiki/`, `INDEX.md`, async `git init`).
+---Reusable by standalone Neovim hosts as well as distributions like aVim.
+---@param opts? { root?: string, silent?: boolean, on_git_done?: fun(ok: boolean) }
+---@return boolean ok, string root
+function M.wiki_init(opts)
+  opts = opts or {}
+  local root = state.normalize(opts.root or state.project_root())
+  vim.fn.mkdir(root .. "/raw", "p")
+  vim.fn.mkdir(root .. "/wiki", "p")
+
+  local index_path = root .. "/INDEX.md"
+  if vim.fn.filereadable(index_path) ~= 1 then
+    vim.fn.writefile({
+      "# Wiki Index",
+      "",
+      "> Master catalog of compiled pages in `wiki/`. Original sources live read-only in `raw/`.",
+      "",
+      "## Pages",
+      "",
+    }, index_path)
+  end
+
+  local has_git = vim.fn.isdirectory(root .. "/.git") == 1 or vim.fn.filereadable(root .. "/.git") == 1
+  if not has_git then
+    local git_exe = resolve_git_exe()
+    if git_exe then
+      local ok_sys = pcall(vim.system, { git_exe, "-C", root, "init" }, { text = true, timeout = 5000 }, function(res)
+        local git_ok = res ~= nil and res.code == 0
+        vim.schedule(function()
+          if not opts.silent then
+            if git_ok then
+              notify("Wiki: initialized git repo in " .. root, vim.log.levels.INFO)
+            else
+              notify("Wiki: git init failed in " .. root, vim.log.levels.WARN)
+            end
+          end
+          if type(opts.on_git_done) == "function" then
+            opts.on_git_done(git_ok)
+          end
+        end)
+      end)
+      if not ok_sys and type(opts.on_git_done) == "function" then
+        opts.on_git_done(false)
+      end
+    elseif type(opts.on_git_done) == "function" then
+      opts.on_git_done(false)
+    end
+  elseif type(opts.on_git_done) == "function" then
+    opts.on_git_done(true)
+  end
+
+  if not opts.silent then
+    notify("Wiki: initialized raw/, wiki/, INDEX.md", vim.log.levels.INFO)
+  end
+  return true, root
+end
 
 ---Sync bundled SKILL.md files to CLI Agent skill directories safely.
 ---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean }

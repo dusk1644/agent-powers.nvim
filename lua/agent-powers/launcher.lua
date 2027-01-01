@@ -229,13 +229,13 @@ function M.launch(workflow, opts)
   local active_profile = tostring(opts.profile or config.options.profile or "collaborative")
   local resolve_opts = { roles = opts.roles, profile = active_profile }
 
+  local main_cli = runtime.resolve_profile("main", nil, resolve_opts)
+  local avoid_for_auditor = (active_profile ~= "solo") and main_cli or nil
   local cli_profile, prof_note
   if type(opts.cli) == "string" and opts.cli ~= "" then
     cli_profile = opts.cli
   elseif role == "auditor" then
-    local main_cli = runtime.resolve_profile("main", nil, resolve_opts)
-    local avoid = (active_profile ~= "solo") and main_cli or nil
-    cli_profile, prof_note = runtime.resolve_profile("auditor", avoid, resolve_opts)
+    cli_profile, prof_note = runtime.resolve_profile("auditor", avoid_for_auditor, resolve_opts)
   else
     cli_profile, prof_note = runtime.resolve_profile(role, nil, resolve_opts)
   end
@@ -252,6 +252,18 @@ function M.launch(workflow, opts)
     AVIM_WORKFLOW_MODE = mode,
     AVIM_PROFILE = active_profile,
   }
+  local resolved_roles = {
+    MAIN = main_cli,
+    WORKER = runtime.resolve_profile("worker", nil, resolve_opts),
+    HELPER = runtime.resolve_profile("helper", nil, resolve_opts),
+    AUDITOR = runtime.resolve_profile("auditor", avoid_for_auditor, resolve_opts),
+    WIKI = runtime.resolve_profile("wiki", nil, resolve_opts),
+  }
+  for k, v in pairs(resolved_roles) do
+    if type(v) == "string" and v ~= "" then
+      env["AVIM_ROLE_" .. k] = v
+    end
+  end
   if workflow == "audit" then
     env.AVIM_AUDIT_PATH = next_audit_report_path(root, { mkdir = not opts.dry_run })
   end
@@ -342,7 +354,7 @@ function M.launch(workflow, opts)
           end
         end
       end
-      if #vim.api.nvim_list_uis() > 0 then
+      if opts.defer_insert ~= true and #vim.api.nvim_list_uis() > 0 then
         pcall(vim.cmd, "startinsert")
       end
       return live_buf, nil, plan
@@ -367,7 +379,7 @@ function M.launch(workflow, opts)
   vim.b[bufnr].avim_workflow_mode = mode
   vim.b[bufnr].avim_agent_role = role
   vim.b[bufnr].avim_workflow = workflow
-  if #vim.api.nvim_list_uis() > 0 then
+  if opts.defer_insert ~= true and #vim.api.nvim_list_uis() > 0 then
     pcall(vim.cmd, "startinsert")
   end
   return bufnr, nil, plan

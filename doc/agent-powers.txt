@@ -42,15 +42,24 @@ Built-in native-Skill workflows:
 
   User Workflows    `<user_workflows_dir>/<name>/workflow.json` + `SKILL.md`
                     Declarative user-defined workflows authored with `/workflow`
-                    and linked alongside bundled skills.
+                    and linked alongside bundled skills. Allowed `workflow.json`
+                    keys: `label` (required), optional `description`, `role`,
+                    `fresh`, `supports_mode`, `layout` (`agent`|`docs`|`tree`),
+                    and relative-path `docs` (only when `layout == "docs"`).
+                    Unknown keys and reserved names (`sdd`, `audit`, `wiki`,
+                    `workflow`, `engineering-principles`, `buffer`, or skills
+                    in `extra_skill_dirs`) are rejected.
+
+  Lua helper: `require("agent-powers").wiki_init({ root = ... })` scaffolds
+  `raw/`, `wiki/`, `INDEX.md`, and initializes Git for a Wiki vault.
 
 ==============================================================================
 3. COMMANDS                                            *agent-powers-commands*
 
   :AgentPowersPresets                Open 3-pane Workflow Role Composer
-                                     (SDD & Audit)
-  :AgentPowersLaunch <wf> [mode]     Prefill `sdd`/`audit`/`wiki` native CLI
-                                     Skill command (never auto-submits)
+                                     (SDD, Audit, Wiki & User Workflows)
+  :AgentPowersLaunch <wf> [mode]     Prefill built-in or user workflow native
+                                     CLI Skill command (never auto-submits)
   :AgentPowersLinkSkills[!] [scope]  Live-link bundled skills via Junction /
                                      Symlink (`detected` default, `all`,
                                      `agents`, `claude`, `gemini`, `project`;

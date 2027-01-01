@@ -187,6 +187,12 @@ function M.targets(scope, project_root)
     return { { scope = "gemini", dir = home_gemini } }
   elseif scope == "project" then
     return { { scope = "project", dir = proj_agents } }
+  elseif scope == "all" then
+    return {
+      { scope = "agents", dir = home_agents },
+      { scope = "claude", dir = home_claude },
+      { scope = "gemini", dir = home_gemini },
+    }
   end
 
   local runnable = runtime.available_profiles() or {}
@@ -290,6 +296,19 @@ function M.sync(opts)
         if backup_ok then
           if write_atomic(dest_file, src_data) then
             copied = copied + 1
+            local src_refs = normalize(vim.fs.dirname(skill.source)) .. "/references"
+            if vim.fn.isdirectory(src_refs) == 1 then
+              local dst_refs = dest_dir .. "/references"
+              pcall(vim.fn.mkdir, dst_refs, "p")
+              for _, rf in ipairs(vim.fn.glob(src_refs .. "/*", false, true)) do
+                if vim.fn.filereadable(rf) == 1 then
+                  local rdata = read_binary(rf)
+                  if rdata then
+                    write_atomic(dst_refs .. "/" .. vim.fs.basename(rf), rdata)
+                  end
+                end
+              end
+            end
           else
             failed[#failed + 1] = dest_file
           end
@@ -360,6 +379,13 @@ function M.link(opts)
         local dst_real = realpath_norm(dest_dir)
         if dst_real and state.path_key(dst_real) == state.path_key(src_real) then
           skipped = skipped + 1
+        elseif lstat.type == "link" and dst_real == nil then
+          -- Dangling symlink/junction: remove cleanly so live-link self-heals without blocking launch
+          if uv.fs_unlink(dest_dir) or uv.fs_rmdir(dest_dir) then
+            lstat = nil
+          else
+            failed[#failed + 1] = dest_dir
+          end
         elseif not opts.force then
           conflicts[#conflicts + 1] = dest_dir
         else
@@ -369,7 +395,7 @@ function M.link(opts)
             backed_up[#backed_up + 1] = bak
             lstat = nil
           else
-            conflicts[#conflicts + 1] = dest_dir
+            failed[#failed + 1] = dest_dir
           end
         end
       end
@@ -387,6 +413,19 @@ function M.link(opts)
           local dest_file = dest_dir .. "/SKILL.md"
           if write_atomic(dest_file, src_data) then
             fallback_copied = fallback_copied + 1
+            local src_refs = src_dir .. "/references"
+            if vim.fn.isdirectory(src_refs) == 1 then
+              local dst_refs = dest_dir .. "/references"
+              pcall(vim.fn.mkdir, dst_refs, "p")
+              for _, rf in ipairs(vim.fn.glob(src_refs .. "/*", false, true)) do
+                if vim.fn.filereadable(rf) == 1 then
+                  local rdata = read_binary(rf)
+                  if rdata then
+                    write_atomic(dst_refs .. "/" .. vim.fs.basename(rf), rdata)
+                  end
+                end
+              end
+            end
           else
             failed[#failed + 1] = dest_file
           end

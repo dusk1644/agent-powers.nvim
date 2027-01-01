@@ -1,5 +1,6 @@
 -- User commands for agent-powers.nvim's native-Skill workflow surface.
 
+local config = require("agent-powers.config")
 local state = require("agent-powers.state")
 
 local M = {}
@@ -23,9 +24,10 @@ function M.wire(api)
   vim.api.nvim_create_user_command("AgentPowersLaunch", function(cmd_opts)
     local parts = vim.split(vim.trim(cmd_opts.args or ""), "%s+", { trimempty = true })
     local wf = parts[1] or "sdd"
+    local def = config.get_workflow(wf)
     local mode = nil
     local arg_start = 2
-    if parts[2] == "simple" or parts[2] == "preset" then
+    if (not def or def.supports_mode ~= false) and (parts[2] == "simple" or parts[2] == "preset") then
       mode = parts[2]
       arg_start = 3
     end
@@ -36,13 +38,13 @@ function M.wire(api)
     complete = function(arg_lead, cmdline)
       local parts = vim.split(vim.trim(cmdline), "%s+", { trimempty = true })
       if #parts <= 1 or (#parts == 2 and arg_lead ~= "") then
-        return { "sdd", "audit", "wiki" }
+        return config.list_workflows()
       elseif #parts == 2 or (#parts == 3 and arg_lead ~= "") then
         return { "preset", "simple" }
       end
       return {}
     end,
-    desc = "Launch workflow via native Skill invocation (:AgentPowersLaunch <sdd|audit|wiki> [preset|simple] [args])",
+    desc = "Launch workflow via native Skill invocation (:AgentPowersLaunch <workflow> [preset|simple] [args])",
   })
 
   vim.api.nvim_create_user_command("AgentPowersLinkSkills", function(cmd_opts)

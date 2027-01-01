@@ -45,9 +45,27 @@
       helper = "Search & assist",
       auditor = "Review & guard",
     },
+    user_workflows_dir = nil,    -- 可选用户工作流目录（<name>/workflow.json + SKILL.md，默认 stdpath("config")/agent-powers/workflows）
+    extra_skill_dirs = {},       -- 可选额外 Skill 父目录（<name>/SKILL.md），随内置 Skills 一同软链
   },
 }
 ```
+
+## 声明式用户工作流（`workflow.json` + `SKILL.md`）
+
+在 `user_workflows_dir` 下放置 `<name>/workflow.json` + `<name>/SKILL.md`（或通过 `/workflow` 引导创建）。`workflow.json` 严格校验以下 7 个白名单字段（未知键会报错拒绝；禁止与 `sdd`、`audit`、`wiki`、`workflow`、`engineering-principles`、`buffer` 及 `extra_skill_dirs` 中已有 Skill 同名）：
+
+| 字段 | 类型 | 默认值 | 说明 |
+|---|---|---|---|
+| `label` *（必填）* | `string` | — | 短展示名 |
+| `description` | `string` | `"User workflow (<layout>)"` | 可选一句话简介 |
+| `role` | `string` | `"main"` | `"main"` \| `"worker"` \| `"helper"` \| `"auditor"` \| `"wiki"` |
+| `fresh` | `boolean` | `false` | 是否强制零上下文隔离启动（`fresh = true`） |
+| `supports_mode` | `boolean` | `false` | 是否支持 `preset` / `simple` 双模式 |
+| `layout` | `string` | `"agent"` | 宿主布局提示：`"agent"` \| `"docs"` \| `"tree"` |
+| `docs` | `string[]` | `nil` | `layout == "docs"` 时的项目内相对文件路径数组 |
+
+Lua 辅助入口：`require("agent-powers").wiki_init({ root = ... })` 用于初始化 Wiki 知识库脚手架（`raw/`、`wiki/`、`INDEX.md` 及 `git init`）。
 
 ## 命令一览
 
