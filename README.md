@@ -21,8 +21,8 @@ Built strictly on top of [agent-buffer.nvim](https://github.com/dusk1644/agent-b
 |---|---|---|---|---|
 | **`sdd`** *(default)* | `/sdd [preset\|simple]` (`$sdd` on Codex) | `preset` (4-role team via `$AGENT_BUFFER_CLI`) / `simple` (solo) | Continuous `main` session + optional spawned `worker`/`helper`/`auditor` | End-to-end feature delivery & architectural refactors |
 | **`audit`** | `/audit [preset\|simple]` (`$audit` on Codex) | `preset` (Auditor + Helper cross-check) / `simple` (solo) | Forced `fresh = true` isolated session, heterogeneous CLI when 2+ CLIs installed, state-isolated report (`AVIM_AUDIT_PATH`) | Whole-project blind audits & hardening |
-| **`latchkey`** | `/latchkey [auto\|allow_all\|conservative]` (`$latchkey` on Codex) | Policy: `auto` *(default)* / `allow_all` / `conservative` | On-duty `watcher` supervises `doer` (defaults to `helper` + `main`), step verification + dialog approval + state-isolated handoff log (`AVIM_LATCHKEY_LOG`) | Unattended multi-step relay & AFK dialog supervision |
-| **`wiki`** | `/wiki` (`$wiki` on Codex) | Single continuous Agent | Immutable `raw/` → cross-linked `wiki/` + `INDEX.md`, using Git history/diff for change tracking | Vim-as-Obsidian personal vaults & RAG-replacing project knowledge bases |
+| **`latchkey`** | `/latchkey [auto\|allow_all\|conservative]` (`$latchkey` on Codex) | Policy: `auto` *(default)* / `allow_all` / `conservative` | Pre-warmed background `watcher` (armed on Turn-1 Enter, 0 idle tokens) supervises foreground `doer` (`helper` + `main` by default), single-use fail-closed dialog approvals + step verification + ephemeral Handoff Log | Unattended multi-step relay & AFK dialog supervision |
+| **`wiki`** | `/wiki` (`$wiki` on Codex) | Single continuous Agent | Immutable `raw/` → cross-linked `wiki/` + `INDEX.md` (silent idempotent auto-init on first use), Git history/diff for change tracking | Vim-as-Obsidian personal vaults & RAG-replacing project knowledge bases |
 
 ## Installation (lazy.nvim)
 
@@ -58,9 +58,13 @@ Built strictly on top of [agent-buffer.nvim](https://github.com/dusk1644/agent-b
 }
 ```
 
-## Declarative User Workflows (`workflow.json` + `SKILL.md`)
+## Speak New Workflows into Existence (`/workflow`)
 
-Place `<name>/workflow.json` + `<name>/SKILL.md` under `user_workflows_dir` (or author interactively via `/workflow`). Allowed `workflow.json` keys (unknown keys are rejected; reserved names `sdd`, `audit`, `latchkey`, `wiki`, `workflow`, `engineering-principles`, `buffer`, and skills in `extra_skill_dirs` cannot be shadowed):
+Most multi-agent frameworks trap you in brittle YAML state machines or custom Python DAG boilerplate. **`agent-powers.nvim` keeps the host thin and lets your CLI Agent author new workflows in plain language via `/workflow`:**
+
+- **Describe the routine, get a first-class workflow**: ask `/workflow` to build e.g. a release gate, migration checklist, or PR triage workflow — the Agent writes a clean 2-file bundle (`<name>/workflow.json` + `<name>/SKILL.md`) under `user_workflows_dir`.
+- **Markdown carries the methodology; 7-key JSON handles host routing**: no DSL to learn — `workflow.json` only declares role, fresh-context isolation, mode toggle, and host layout (`agent` / `docs` / `tree`), with strict schema validation and reserved-name protection (`sdd`, `audit`, `latchkey`, `wiki`, `workflow`, `engineering-principles`, `buffer`, and `extra_skill_dirs`).
+- **Instant cross-CLI availability**: once created, the new workflow is live-linked across every detected CLI Agent and shows up immediately in `:AgentPowersLaunch`, `:AgentPowersPresets`, and host UIs like aVim.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -88,10 +92,14 @@ Lua helper: `require("agent-powers").wiki_init({ root = ... })` deterministicall
 
 ## Core Engineering Principles
 
-1. **Physical Fresh-Context Blind Audits (`Fresh Context ≠ Blind Context`)** — Every `/audit` launch forces `fresh = true` in `agent-buffer.nvim` (stripping session-resume flags like `-c` / `--continue` / `resume`), prefers a heterogeneous CLI profile when 2+ CLIs are installed, and defaults report output (`AVIM_AUDIT_PATH`) outside the repository (`stdpath("state")/agent-powers/audits/<hash>/`) so prior rounds never anchor future blind audits.
-2. **Pragmatic Materiality & 4-Bucket Triage** — Bundled `engineering-principles`, `sdd`, and `audit` skills enforce concrete evidence-backed findings on real user paths and prohibit over-engineered defensive code whose maintenance cost outweighs the real risk.
-3. **Zero Runtime Reimplementation** — All CLI Agent processes, Terminal Buffers, profile metadata, and inter-agent RPC (`$AGENT_BUFFER_CLI`) live strictly in `agent-buffer.nvim` via its public API.
-4. **Standardized Skill Env Contract** — Native Skill launches export `AVIM_AGENT_ROLE`, `AVIM_WORKFLOW`, `AVIM_WORKFLOW_MODE`, `AVIM_PROFILE`, and `AVIM_AUDIT_PATH` (for `/audit`); hosts like aVim additionally export `AVIM_ROLES_FILE` and `AVIM_ROLE_{MAIN,WORKER,HELPER,AUDITOR}` via `agent-buffer.set_env` (skills fall back gracefully to `AGENT_BUFFER_PROFILE` when running standalone).
+1. **Physical Fresh-Context Blind Audits (`Fresh Context ≠ Blind Context`)** — Every `/audit` launch forces `fresh = true` in `agent-buffer.nvim` (stripping session-resume flags via `ab.resume_flags`), prefers a heterogeneous CLI profile when 2+ CLIs are installed, and defaults report output (`AVIM_AUDIT_PATH`) outside the repository (`stdpath("state")/agent-powers/audits/<hash>/`) so prior rounds never anchor future blind audits.
+2. **Policy-Gated On-Duty Supervision (`Latchkey`)** — Blind `--dangerously-skip-permissions` flags trade away all safety; Latchkey instead pairs a foreground **Doer** with an independent, pre-warmed background **Watcher**:
+   - **Pre-warm + Arm-on-Enter**: Neovim spawns the Watcher silently at launch (**0 LLM tokens** while you type) and arms it via a one-shot `<CR>` hook when you submit Turn 1, so even Turn-1 `SKILL.md` / tool permission dialogs never deadlock.
+   - **Single-use, fail-closed approvals**: Watcher strictly picks **Allow once / Yes** (never permanent "Always allow" rules) per policy (`auto` / `allow_all` / `conservative`), holding for human review on destructive redlines (`rm -rf`, `git push`, secrets, writes outside `cwd`, or ambiguous architecture forks).
+   - **Step-verified relay & zero-clutter Handoff Log**: Watcher verifies real diffs/tests before nudging the next step, owns the state-isolated Handoff Log as sole writer, and prompts **Discard (delete)** / **Save as...** on exit (auto-cleaned on `:qa`).
+3. **Pragmatic Materiality & 4-Bucket Triage** — Bundled `engineering-principles`, `sdd`, and `audit` skills enforce concrete evidence-backed findings on real user paths and prohibit over-engineered defensive code whose maintenance cost outweighs the real risk.
+4. **Zero Runtime Reimplementation & CLI-Agnostic Skill Metadata** — All CLI Agent processes, Terminal Buffers, `skill_prefix` / `skill_dir` metadata, and inter-agent RPC (`$AGENT_BUFFER_CLI`) live strictly in `agent-buffer.nvim` via its public API.
+5. **Standardized Skill Env Contract** — Native Skill launches export `AVIM_AGENT_ROLE`, `AVIM_WORKFLOW`, `AVIM_WORKFLOW_MODE`, `AVIM_PROFILE`, `AVIM_AUDIT_PATH` (for `/audit`), and `AVIM_LATCHKEY_{DOER,WATCHER,POLICY,MAX_STEPS,LOG}` (for `/latchkey`); hosts like aVim additionally export `AVIM_ROLES_FILE` and `AVIM_ROLE_{MAIN,WORKER,HELPER,AUDITOR}` via `agent-buffer.set_env` (skills fall back gracefully to `AGENT_BUFFER_PROFILE` when running standalone).
 
 ## License
 
