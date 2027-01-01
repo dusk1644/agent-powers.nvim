@@ -1,5 +1,5 @@
 -- Public facade for agent-powers.nvim.
--- Native CLI Skill Workflow Toolkit (SDD, Fresh-Context Audit, Git-Backed LLM Wiki)
+-- Native CLI Skill Workflow Toolkit (SDD, Fresh-Context Audit, Latchkey Relay, Git-Backed LLM Wiki)
 -- built strictly on top of agent-buffer.nvim's public API.
 
 local commands = require("agent-powers.commands")
@@ -57,9 +57,9 @@ function M.presets_panel(opts)
   return require("agent-powers.presets_ui").open(opts)
 end
 
----Launch a workflow (`sdd` | `audit` | `wiki`) using its shortest CLI-native Skill invocation.
----@param workflow "sdd"|"audit"|"wiki"
----@param opts? { root?: string, mode?: "simple"|"preset", profile?: string, roles?: table, cli?: string, args?: string, fresh?: boolean, reuse?: boolean, submit?: boolean, dry_run?: boolean, win?: integer }
+---Launch a workflow (`sdd` | `audit` | `latchkey` | `wiki`, or a User Workflow) using its shortest CLI-native Skill invocation.
+---@param workflow string
+---@param opts? { root?: string, mode?: string, policy?: string, latchkey?: table, max_steps?: integer, profile?: string, roles?: table, cli?: string, args?: string, fresh?: boolean, reuse?: boolean, submit?: boolean, dry_run?: boolean, win?: integer }
 ---@return integer|nil bufnr, string|nil err, table|nil plan
 function M.launch(workflow, opts)
   return launcher.launch(workflow, opts)
@@ -67,6 +67,7 @@ end
 
 M.format_invoke = launcher.format_invoke
 M.effective_mode = launcher.effective_mode
+M.effective_policy = launcher.effective_policy
 
 local function resolve_git_exe()
   local ok_ab, ab = pcall(require, "agent-buffer")

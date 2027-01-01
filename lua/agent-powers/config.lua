@@ -32,11 +32,14 @@ local VALID_WORKFLOW_KEYS = {
 local RESERVED_SKILL_NAMES = {
   sdd = true,
   audit = true,
+  latchkey = true,
   wiki = true,
   workflow = true,
   ["engineering-principles"] = true,
   buffer = true,
 }
+
+M.LATCHKEY_POLICIES = { "auto", "allow_all", "conservative" }
 
 local function is_safe_relative_path(path)
   if path:match("^[/\\]") or path:match("^%a:") then
@@ -92,6 +95,18 @@ M.WORKFLOWS = {
     layout = "agent",
     builtin = true,
     description = "Independent fresh-context blind full-project audit",
+  },
+  latchkey = {
+    name = "latchkey",
+    skill = "latchkey",
+    role = "doer",
+    fresh = false,
+    label = "Latchkey",
+    supports_mode = false,
+    supports_policy = true,
+    layout = "docs",
+    builtin = true,
+    description = "Unattended multi-step relay & on-duty dialog supervision",
   },
   wiki = {
     name = "wiki",
@@ -154,11 +169,23 @@ M.defaults = {
   --   "state"   (default) = isolated outside the repo under stdpath("state")/agent-powers/audits/<hash>/
   --   "project"           = inside the project root
   audit_storage = "state",
+  -- Latchkey unattended relay & on-duty dialog supervision settings.
+  -- When `doer` / `watcher` are nil, they inherit `roles.main` / `roles.helper` respectively.
+  latchkey = {
+    doer = nil,       -- Executor CLI profile (nil -> roles.main -> default_profile)
+    watcher = nil,    -- On-duty supervisor CLI profile (nil -> roles.helper -> roles.main)
+    policy = "auto",  -- "auto" | "allow_all" | "conservative"
+    max_steps = 10,   -- Maximum relay steps before stopping for human review
+  },
   -- Neutral canonical directory storing declarative User Workflows (<dir>/<name>/workflow.json + SKILL.md).
   -- nil defaults to stdpath("config")/agent-powers/workflows (hosts like aVim inject lua/user/workflows).
   user_workflows_dir = nil,
   -- Optional extra skill parent directories to include in skill linking (each containing <skill>/SKILL.md).
   extra_skill_dirs = {},
+  -- Optional per-CLI skill invocation syntax overrides (string prefix such as "/", "$", "/skill:",
+  -- or `false` to fall back to a 1-line SKILL.md path). By default, reads `skill_prefix` from
+  -- `agent-buffer.profile(name)` and defaults to "/" for any standard Agent Skills CLI.
+  skill_prefixes = {},
 }
 
 M.options = vim.deepcopy(M.defaults)

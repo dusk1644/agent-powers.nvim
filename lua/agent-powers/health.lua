@@ -46,6 +46,16 @@ function M.check()
   health.info(("worker  -> %s"):format(tostring(worker_prof or "auto")))
   health.info(("helper  -> %s"):format(tostring(helper_prof or "auto")))
   health.info(("auditor -> %s"):format(tostring(auditor_prof or "none")))
+  local lk_res, lk_err = runtime.resolve_latchkey()
+  if lk_res then
+    health.info(("latchkey -> doer=%s, watcher=%s, policy=%s"):format(
+      tostring(lk_res.doer),
+      tostring(lk_res.watcher),
+      tostring(lk_res.policy)
+    ))
+  elseif lk_err then
+    health.warn("latchkey configuration issue: " .. tostring(lk_err))
+  end
 
   if main_prof and auditor_prof and main_prof ~= auditor_prof then
     health.ok(("Heterogeneous fresh-context audit active (%s main, %s auditor)"):format(main_prof, auditor_prof))

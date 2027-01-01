@@ -9,6 +9,19 @@ local wired = false
 
 local SKILL_SCOPES = { "detected", "all", "agents", "claude", "gemini", "project" }
 
+local function filter_prefix(items, lead)
+  if type(lead) ~= "string" or lead == "" then
+    return items
+  end
+  local out = {}
+  for _, item in ipairs(items) do
+    if vim.startswith(item, lead) then
+      out[#out + 1] = item
+    end
+  end
+  return out
+end
+
 ---Wire `:AgentPowers*` user commands once per session.
 ---@param api table Public `agent-powers` module table
 function M.wire(api)
@@ -19,32 +32,45 @@ function M.wire(api)
 
   vim.api.nvim_create_user_command("AgentPowersPresets", function()
     api.presets_panel()
-  end, { desc = "Open agent-powers 3-pane Workflow Role Composer (SDD, Audit & Wiki)" })
+  end, { desc = "Open agent-powers 3-pane Workflow Role Composer (SDD, Audit, Latchkey & Wiki)" })
 
   vim.api.nvim_create_user_command("AgentPowersLaunch", function(cmd_opts)
     local parts = vim.split(vim.trim(cmd_opts.args or ""), "%s+", { trimempty = true })
     local wf = parts[1] or "sdd"
     local def = config.get_workflow(wf)
     local mode = nil
+    local policy = nil
     local arg_start = 2
-    if (not def or def.supports_mode ~= false) and (parts[2] == "simple" or parts[2] == "preset") then
+    if def and def.supports_policy == true then
+      if parts[2] == "auto" or parts[2] == "allow_all" or parts[2] == "conservative" then
+        policy = parts[2]
+        arg_start = 3
+      end
+    elseif (not def or def.supports_mode ~= false) and (parts[2] == "simple" or parts[2] == "preset") then
       mode = parts[2]
       arg_start = 3
     end
     local rest = arg_start <= #parts and table.concat(parts, " ", arg_start) or nil
-    api.launch(wf, { mode = mode, args = rest })
+    api.launch(wf, { mode = mode, policy = policy, args = rest })
   end, {
     nargs = "+",
     complete = function(arg_lead, cmdline)
       local parts = vim.split(vim.trim(cmdline), "%s+", { trimempty = true })
       if #parts <= 1 or (#parts == 2 and arg_lead ~= "") then
-        return config.list_workflows()
+        return filter_prefix(config.list_workflows(), arg_lead)
       elseif #parts == 2 or (#parts == 3 and arg_lead ~= "") then
-        return { "preset", "simple" }
+        local wf = parts[2]
+        local def = wf and config.get_workflow(wf) or nil
+        if def and def.supports_policy == true then
+          return filter_prefix(vim.deepcopy(config.LATCHKEY_POLICIES), arg_lead)
+        end
+        if not def or def.supports_mode ~= false then
+          return filter_prefix({ "preset", "simple" }, arg_lead)
+        end
       end
       return {}
     end,
-    desc = "Launch workflow via native Skill invocation (:AgentPowersLaunch <workflow> [preset|simple] [args])",
+    desc = "Launch workflow via native Skill invocation (:AgentPowersLaunch <workflow> [mode|policy] [args])",
   })
 
   vim.api.nvim_create_user_command("AgentPowersLinkSkills", function(cmd_opts)
@@ -53,8 +79,8 @@ function M.wire(api)
   end, {
     bang = true,
     nargs = "?",
-    complete = function()
-      return SKILL_SCOPES
+    complete = function(arg_lead)
+      return filter_prefix(SKILL_SCOPES, arg_lead)
     end,
     desc = "Live-link bundled skills via Junction/Symlink (! = backup & replace existing)",
   })
@@ -65,8 +91,8 @@ function M.wire(api)
   end, {
     bang = true,
     nargs = "?",
-    complete = function()
-      return SKILL_SCOPES
+    complete = function(arg_lead)
+      return filter_prefix(SKILL_SCOPES, arg_lead)
     end,
     desc = "Copy-sync bundled skills (! = backup & overwrite modified)",
   })

@@ -16,7 +16,7 @@ Before creating a Workflow, briefly verify whether a plain Skill is simpler:
 ## 2. Clarify Requirements Concisely (One Round)
 
 Ask or confirm only what is missing:
-1. **Name & Label**: lowercase id (`^[a-z][a-z0-9_-]*$`, must NOT shadow reserved built-in workflows/skills: `sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`, `buffer`, or any installed host skill) and short display label.
+1. **Name & Label**: lowercase id (`^[a-z][a-z0-9_-]*$`, must NOT shadow reserved built-in workflows/skills: `sdd`, `audit`, `latchkey`, `wiki`, `workflow`, `engineering-principles`, `buffer`, or any installed host skill) and short display label.
 2. **Goal & Inputs**: what problem it solves, what inputs/files it inspects, and what outputs it produces.
 3. **Human Gates**: where the Agent must pause for human approval (keep Human-in-the-Loop).
 4. **Execution Metadata**:
@@ -33,7 +33,7 @@ Determine `<USER_WORKFLOWS_DIR>` in this exact order:
 3. `stdpath("config")/agent-powers/workflows` (standalone Neovim default: `~/.config/nvim/agent-powers/workflows` on Linux/macOS, `%LOCALAPPDATA%\nvim\agent-powers\workflows` on Windows; ask once if unsure).
 
 **Hard Rules**:
-- NEVER edit built-in skills (`sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`) or core plugin source.
+- NEVER edit built-in skills (`sdd`, `audit`, `latchkey`, `wiki`, `workflow`, `engineering-principles`) or core plugin source.
 - NEVER build custom DAGs, state machines, or layout DSLs — methodology stays in concise Markdown.
 - NEVER auto-assign keymaps (tell the user they can bind one later via `/avim` or personal Neovim config).
 

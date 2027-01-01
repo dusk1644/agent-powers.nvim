@@ -21,6 +21,12 @@ description: Git-backed Compounding LLM Wiki (/wiki). Single-agent knowledge vau
 
 Infer what the user wants from their message (or ask in 1 short line if unclear):
 
+0. **Silent Auto-Init (`/wiki init` or first use in an uninitialized directory)**:
+   - Before running any operation (or when invoked as `/wiki init`), if `raw/`, `wiki/`, `INDEX.md`, or `.git` is missing in `cwd`, **silently scaffold only what is missing without asking**:
+     - Create `raw/` and `wiki/` directories if absent.
+     - Create `INDEX.md` with a minimal `# Wiki Index` + `## Pages` header only if absent (never overwrite an existing `INDEX.md`).
+     - Run `git init` only if `.git` does not exist.
+   - Then proceed immediately with the user's request (or confirm the vault is ready if the user only asked to `init`).
 1. **Incremental Sync (`git diff` → `wiki/` + `INDEX.md`)**:
    - Run `git status --short` and `git diff -- raw/` (plus read any untracked files under `raw/`) to find **only** new or updated source notes.
    - Extract verifiable claims with citations back to `raw/<file>`, create/update cross-linked pages in `wiki/`, and keep `INDEX.md` in sync.

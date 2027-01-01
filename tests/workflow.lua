@@ -76,13 +76,23 @@ local ok_test, test_err = pcall(function()
   assert_eq(bad_prof, nil, "non-runnable explicit role returns nil")
   assert_true(type(bad_err) == "string" and bad_err:find("not runnable", 1, true) ~= nil, "clear error for non-runnable role")
 
-  -- 2. Native Skill invocation formatting across CLIs
+  -- 2. Native Skill invocation formatting across CLIs (data-driven via profile.skill_prefix, defaulting to "/")
   assert_eq(ap.format_invoke("sdd", "claude", nil, "preset"), "/sdd [preset] ", "claude SDD preset invocation")
   assert_eq(ap.format_invoke("sdd", "claude", "add caching", "simple"), "/sdd [simple] add caching", "claude SDD simple with args")
   assert_eq(ap.format_invoke("audit", "codex", nil, "preset"), "$audit [preset] ", "codex Audit preset invocation")
+  assert_eq(ap.format_invoke("latchkey", "claude", nil, "auto"), "/latchkey [auto] ", "claude Latchkey auto policy invocation")
+  assert_eq(ap.format_invoke("latchkey", "codex", "finish migration", "conservative"), "$latchkey [conservative] finish migration", "codex Latchkey conservative with args")
+  assert_eq(ap.format_invoke("latchkey", "pi", nil, "allow_all"), "/skill:latchkey [allow_all] ", "pi reads /skill: prefix from agent-buffer profile")
+  assert_eq(ap.format_invoke("sdd", "copilot", nil, "preset"), "/sdd [preset] ", "copilot reads / prefix from agent-buffer profile")
   assert_eq(ap.format_invoke("wiki", "claude", nil, "preset"), "/wiki ", "wiki omits mode tag")
-  local fallback_inv = ap.format_invoke("sdd", "custom_cli", "task", "simple")
-  assert_true(fallback_inv:find("skills/sdd/SKILL.md", 1, true) ~= nil, "generic CLI falls back to 1-line SKILL.md path")
+  assert_eq(ap.format_invoke("sdd", "custom_cli", "task", "simple"), "/sdd [simple] task", "unknown custom CLI defaults to standard '/' skill invocation")
+  ab.ensure_profile("at_cli", { cmd = { "at-cli" }, skill_prefix = "@" })
+  assert_eq(ap.format_invoke("sdd", "at_cli", "task", "simple"), "@sdd [simple] task", "custom CLI profile.skill_prefix is honored automatically")
+  ab.remove_profile("at_cli")
+  ap.configure({ skill_prefixes = { legacy_cli = false } })
+  local fallback_inv = ap.format_invoke("sdd", "legacy_cli", "task", "simple")
+  assert_true(fallback_inv:find("skills/sdd/SKILL.md", 1, true) ~= nil, "explicit skill_prefix = false falls back to 1-line SKILL.md path")
+  ap.configure({ skill_prefixes = { legacy_cli = vim.NIL } })
 
   -- 3. Dry-run planning: zero disk side effects, heterogeneous audit & solo profile routing, state vs project audit storage
   runtime.available_profiles = function() return { "claude", "codex" }, "claude" end
@@ -240,14 +250,14 @@ local ok_test, test_err = pcall(function()
     "concurrent audits launched within the same second get unique AVIM_AUDIT_PATH values"
   )
 
-  -- 5. Safe skill sync & live-link (includes 5 built-in skills + sibling agent-buffer `buffer` skill)
+  -- 5. Safe skill sync & live-link (includes 6 built-in skills + sibling agent-buffer `buffer` skill)
   local builtin_only = skills.builtin()
-  assert_eq(#builtin_only, 5, "agent-powers ships 5 focused skills (audit, engineering-principles, sdd, wiki, workflow)")
+  assert_eq(#builtin_only, 6, "agent-powers ships 6 focused skills (audit, engineering-principles, latchkey, sdd, wiki, workflow)")
   local all_bundled = skills.collect({ include_runtime = true })
-  assert_eq(#all_bundled, 6, "collect({ include_runtime = true }) includes agent-buffer's buffer skill")
+  assert_eq(#all_bundled, 7, "collect({ include_runtime = true }) includes agent-buffer's buffer skill")
 
   local sync1 = skills.sync({ target_dirs = { tmp_skills }, include_runtime = true })
-  assert_eq(sync1.copied, 6, "initial sync copies all 6 bundled skills (sdd, audit, wiki, workflow, engineering-principles, buffer)")
+  assert_eq(sync1.copied, 7, "initial sync copies all 7 bundled skills (sdd, audit, latchkey, wiki, workflow, engineering-principles, buffer)")
   assert_eq(#sync1.failed, 0, "successful sync reports zero failed paths")
 
   -- Unwritable destination (file blocking target directory) reports failed paths and ERROR notification
@@ -302,15 +312,15 @@ local ok_test, test_err = pcall(function()
 
   local tmp_link_skills = vim.fn.tempname()
   local link1 = skills.link({ target_dirs = { tmp_link_skills }, include_runtime = true })
-  assert_eq(link1.linked + link1.fallback_copied, 6, "skills.link installs all 6 bundled skills")
+  assert_eq(link1.linked + link1.fallback_copied, 7, "skills.link installs all 7 bundled skills")
   local link_st = skills.status(tmp_link_skills, { include_runtime = true })
-  assert_eq(#link_st, 6, "skills.status reports all 6 linked skills")
+  assert_eq(#link_st, 7, "skills.status reports all 7 linked skills")
   assert_eq(link_st[1].installed, true, "linked skill is installed")
   assert_eq(link_st[1].up_to_date, true, "linked skill is up to date")
-  if link1.linked == 6 then
+  if link1.linked == 7 then
     assert_eq(link_st[1].linked, true, "skills.status detects live junction/symlink")
     local link2 = skills.link({ target_dirs = { tmp_link_skills }, include_runtime = true })
-    assert_eq(link2.skipped, 6, "skills.link is idempotent on already-linked directories")
+    assert_eq(link2.skipped, 7, "skills.link is idempotent on already-linked directories")
   end
   vim.fn.delete(tmp_link_skills, "rf")
 
@@ -358,7 +368,7 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.tbl_contains(launch_comp, "db-check"), ":AgentPowersLaunch completion includes valid user workflows")
   local tmp_uwf_link = vim.fn.tempname()
   local ulink = skills.link({ target_dirs = { tmp_uwf_link }, include_runtime = true })
-  assert_eq(ulink.linked + ulink.fallback_copied, 7, "skills.link includes user workflow SKILL.md alongside 6 bundled skills")
+  assert_eq(ulink.linked + ulink.fallback_copied, 8, "skills.link includes user workflow SKILL.md alongside 7 bundled skills")
   assert_eq(vim.fn.filereadable(tmp_uwf_link .. "/db-check/SKILL.md"), 1, "user workflow SKILL.md linked into CLI skill dir")
   ap.configure({ user_workflows_dir = empty_uwf })
   vim.fn.delete(tmp_uwf, "rf")
@@ -438,6 +448,191 @@ local ok_test, test_err = pcall(function()
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
   assert_eq(#unchanged_changes, 0, "Prepare without changes emits zero on_change callbacks")
   assert_true(prepared_wf ~= nil and prepared_mode ~= nil, "Prepare still invokes on_prepare cleanly")
+
+  -- 6b. Latchkey workflow: default fallback (main + helper), explicit doer/watcher override, approval policies, and Composer UI
+  runtime.available_profiles = function() return { "agy", "claude", "codex" }, "claude" end
+  ap.setup({
+    roles = { main = "claude", helper = "codex" },
+    latchkey = { doer = nil, watcher = nil, policy = "auto", max_steps = 8 },
+    user_workflows_dir = empty_uwf,
+  })
+  local _, err_lk_def, plan_lk_def = ap.launch("latchkey", { root = tmp_proj, dry_run = true })
+  assert_eq(err_lk_def, nil, "latchkey default dry_run succeeds")
+  assert_eq(plan_lk_def.doer, "claude", "latchkey doer defaults to roles.main when unspecified")
+  assert_eq(plan_lk_def.watcher, "codex", "latchkey watcher defaults to roles.helper when unspecified")
+  assert_eq(plan_lk_def.cli, "claude", "latchkey foreground session launches doer (main) CLI")
+  assert_eq(plan_lk_def.policy, "auto", "latchkey defaults to auto approval policy")
+  assert_eq(plan_lk_def.invoke, "/latchkey [auto] ", "latchkey formats doer-native invocation with policy tag")
+  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_DOER, "claude", "exports AVIM_LATCHKEY_DOER")
+  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_WATCHER, "codex", "exports AVIM_LATCHKEY_WATCHER")
+  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_POLICY, "auto", "exports AVIM_LATCHKEY_POLICY")
+  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_MAX_STEPS, "8", "exports AVIM_LATCHKEY_MAX_STEPS")
+  assert_true(plan_lk_def.log_path:find(state.state_dir_path() .. "/latchkey/", 1, true) == 1, "latchkey log isolated under state dir")
+  assert_eq(vim.fn.isdirectory(state.latchkey_dir_path(tmp_proj)), 0, "latchkey dry_run has zero disk side effects")
+
+  local _, err_lk_ov, plan_lk_ov = ap.launch("latchkey", {
+    root = tmp_proj,
+    latchkey = { doer = "codex", watcher = "agy", policy = "conservative" },
+    dry_run = true,
+  })
+  assert_eq(err_lk_ov, nil, "latchkey explicit override dry_run succeeds")
+  assert_eq(plan_lk_ov.doer, "codex", "latchkey honors explicit doer override")
+  assert_eq(plan_lk_ov.watcher, "agy", "latchkey honors explicit watcher override")
+  assert_eq(plan_lk_ov.cli, "codex", "latchkey launches explicit doer in foreground")
+  assert_eq(plan_lk_ov.policy, "conservative", "latchkey honors explicit policy override")
+  assert_eq(plan_lk_ov.invoke, "$latchkey [conservative] ", "latchkey invocation reflects doer prefix and policy")
+
+  local _, err_lk_bad = ap.launch("latchkey", { root = tmp_proj, policy = "yolo", dry_run = true })
+  assert_true(type(err_lk_bad) == "string" and err_lk_bad:find("invalid latchkey policy", 1, true) ~= nil, "latchkey rejects invalid policy")
+
+  local lk_comp = vim.fn.getcompletion("AgentPowersLaunch latchkey ", "cmdline")
+  assert_true(vim.tbl_contains(lk_comp, "auto") and vim.tbl_contains(lk_comp, "allow_all") and vim.tbl_contains(lk_comp, "conservative"),
+    ":AgentPowersLaunch latchkey completes all 3 approval policies")
+
+  ap.presets_panel({ root = tmp_proj, workflow = "latchkey" })
+  local lk_mode_buf, lk_roles_buf = nil, nil
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_valid(b) then
+      if vim.bo[b].filetype == "agent-powers-composer-mode" then
+        lk_mode_buf = b
+      elseif vim.bo[b].filetype == "agent-powers-composer-roles" then
+        lk_roles_buf = b
+      end
+    end
+  end
+  local lk_mode_txt = table.concat(vim.api.nvim_buf_get_lines(lk_mode_buf, 0, -1, false), "\n")
+  local lk_roles_txt = table.concat(vim.api.nvim_buf_get_lines(lk_roles_buf, 0, -1, false), "\n")
+  assert_true(lk_mode_txt:find("Auto", 1, true) ~= nil and lk_mode_txt:find("Allow All", 1, true) ~= nil and lk_mode_txt:find("Conservative", 1, true) ~= nil,
+    "Latchkey Composer Pane 2 displays all 3 approval policies")
+  assert_true(lk_roles_txt:find("Doer", 1, true) ~= nil and lk_roles_txt:find("Watcher", 1, true) ~= nil,
+    "Latchkey Composer Pane 3 displays dedicated Doer and Watcher roles")
+  require("agent-powers.presets_ui").close()
+
+  -- 6c. Data-driven profile.skill_dir targeting for custom CLIs
+  local custom_skill_dir = state.normalize(tmp_skills .. "/mycli/skills")
+  ab.ensure_profile("mycli", { cmd = { "mycli" }, skill_dir = custom_skill_dir, skill_prefix = "/" })
+  assert_eq(skills.target_for_profile("mycli"), custom_skill_dir, "target_for_profile reads profile.skill_dir")
+  runtime.available_profiles = function() return { "mycli" }, "mycli" end
+  local det_custom = skills.targets("detected")
+  local saw_mycli_dir = false
+  for _, t in ipairs(det_custom) do
+    if state.path_key(t.dir) == state.path_key(custom_skill_dir) then
+      saw_mycli_dir = true
+    end
+  end
+  assert_true(saw_mycli_dir, "targets('detected') includes custom profile.skill_dir automatically")
+  ab.remove_profile("mycli")
+
+  -- 6d. Latchkey pre-warms background Watcher (0 tokens before Enter), arms once on submit,
+  --     and prompts save-or-delete on exit (silent when unwritten, Discard deletes, Save as moves)
+  do
+    runtime.available_profiles = function() return { "claude", "codex" }, "claude" end
+    ap.setup({
+      roles = { main = "claude", helper = "codex" },
+      latchkey = { doer = nil, watcher = nil, policy = "auto", max_steps = 6 },
+      user_workflows_dir = empty_uwf,
+    })
+    local lk_spawns = {}
+    local lk_sends = {}
+    local lk_kills = {}
+    local orig_ab_spawn = ab.spawn
+    local orig_ab_send = ab.send
+    local orig_ab_status = ab.status
+    local orig_ab_read = ab.read
+    local orig_ab_kill = ab.kill
+    local orig_ensure = launcher.ensure_skill_ready
+    launcher.ensure_skill_ready = function() return true, nil end
+    ab.spawn = function(prof, sopts)
+      local b = vim.api.nvim_create_buf(sopts.visible == true, true)
+      lk_spawns[#lk_spawns + 1] = { profile = prof, opts = vim.deepcopy(sopts), bufnr = b }
+      return b, nil
+    end
+    ab.send = function(text, sopts)
+      lk_sends[#lk_sends + 1] = { text = text, opts = vim.deepcopy(sopts) }
+      return true
+    end
+    ab.status = function(b)
+      for _, s in ipairs(lk_spawns) do
+        if s.bufnr == b then
+          return { bufnr = b, profile = s.profile, status = "running", started_at = 0 }
+        end
+      end
+      return nil
+    end
+    ab.read = function() return "ready> " end
+    ab.kill = function(kopts)
+      lk_kills[#lk_kills + 1] = kopts and kopts.bufnr or nil
+      return true
+    end
+
+    local doer_buf, lk_err, lk_plan = ap.launch("latchkey", { root = tmp_proj, policy = "auto", reuse = false })
+    assert_eq(lk_err, nil, "latchkey live launch succeeds with mocked agent-buffer")
+    assert_eq(#lk_spawns, 2, "latchkey spawns foreground Doer and pre-warms background Watcher")
+    assert_eq(lk_spawns[1].profile, "claude", "spawn 1 is foreground Doer")
+    assert_eq(lk_spawns[1].opts.visible, true, "Doer is visible")
+    assert_eq(lk_spawns[2].profile, "codex", "spawn 2 is background Watcher")
+    assert_eq(lk_spawns[2].opts.visible, false, "Watcher stays hidden in background")
+    assert_eq(lk_spawns[2].opts.fresh, true, "Watcher uses fresh session")
+    assert_eq(lk_spawns[2].opts.prompt, nil, "pre-warmed Watcher burns 0 tokens before Turn-1 Enter")
+    assert_eq(lk_plan.watcher_bufnr, lk_spawns[2].bufnr, "plan exposes watcher_bufnr")
+    assert_eq(#lk_sends, 0, "no prompt sent to Watcher prior to arming")
+
+    assert_eq(lk_plan.arm_watcher(), true, "first arm_watcher delivers Watcher supervision prompt")
+    assert_eq(#lk_sends, 1, "exactly one supervision prompt delivered to Watcher")
+    assert_eq(lk_sends[1].opts.bufnr, lk_spawns[2].bufnr, "supervision prompt targets pre-warmed Watcher buffer")
+    assert_eq(lk_sends[1].opts.submit, true, "supervision prompt is submitted")
+    assert_true(lk_sends[1].text:find("claude@" .. doer_buf, 1, true) ~= nil, "Watcher prompt names exact Doer target")
+    assert_true(lk_sends[1].text:find("SKILL.md", 1, true) ~= nil, "Watcher prompt allowlists read-only SKILL.md access")
+    assert_true(lk_sends[1].text:find("LATCHKEY_ALL_DONE", 1, true) == nil, "Watcher prompt avoids literal completion marker")
+    assert_eq(lk_plan.arm_watcher(), false, "subsequent arm_watcher calls are no-ops")
+
+    -- Deleting Doer buffer stops background Watcher cleanly
+    pcall(vim.api.nvim_buf_delete, doer_buf, { force = true })
+    assert_true(vim.tbl_contains(lk_kills, lk_spawns[2].bufnr), "closing Doer stops background Watcher")
+
+    ab.spawn, ab.send, ab.status, ab.read, ab.kill = orig_ab_spawn, orig_ab_send, orig_ab_status, orig_ab_read, orig_ab_kill
+    launcher.ensure_skill_ready = orig_ensure
+
+    -- Handoff Log exit handling: missing -> no-op, Discard -> deletes, Save as... -> saves & deletes temp
+    local orig_select = vim.ui.select
+    local orig_input = vim.ui.input
+    local select_calls = 0
+    vim.ui.select = function(_, _, cb)
+      select_calls = select_calls + 1
+      cb("Discard (delete)")
+    end
+    assert_eq(launcher.cleanup_latchkey_log(tmp_state .. "/never_written.md", tmp_proj, { interactive = true, sync = true }), "missing", "unwritten log skips prompt")
+    assert_eq(select_calls, 0, "no UI prompt when Handoff Log was never written")
+
+    local log_discard = tmp_state .. "/discard_log.md"
+    vim.fn.writefile({ "# Latchkey Handoff Log", "Status: COMPLETED" }, log_discard)
+    local discard_act = nil
+    launcher.cleanup_latchkey_log(log_discard, tmp_proj, {
+      interactive = true,
+      sync = true,
+      on_done = function(act) discard_act = act end,
+    })
+    assert_eq(discard_act, "deleted", "Discard action deletes temp Handoff Log")
+    assert_eq(vim.fn.filereadable(log_discard), 0, "discarded Handoff Log removed from disk")
+
+    local log_save = tmp_state .. "/save_log.md"
+    local saved_dest = tmp_proj .. "/saved-handoff.md"
+    vim.fn.writefile({ "# Latchkey Handoff Log", "- Step 1 done" }, log_save)
+    vim.ui.select = function(_, _, cb) cb("Save as...") end
+    vim.ui.input = function(_, cb) cb(saved_dest) end
+    local save_act, save_path = nil, nil
+    launcher.cleanup_latchkey_log(log_save, tmp_proj, {
+      interactive = true,
+      sync = true,
+      on_done = function(act, p) save_act, save_path = act, p end,
+    })
+    vim.ui.select = orig_select
+    vim.ui.input = orig_input
+    assert_eq(save_act, "saved", "Save as... reports saved action")
+    assert_eq(save_path, state.normalize(saved_dest), "Save as... returns normalized destination")
+    assert_eq(vim.fn.filereadable(saved_dest), 1, "saved Handoff Log exists at chosen path")
+    assert_eq(vim.fn.filereadable(log_save), 0, "temp state Handoff Log deleted after Save as...")
+  end
 
   runtime.available_profiles = orig_avail
 end)

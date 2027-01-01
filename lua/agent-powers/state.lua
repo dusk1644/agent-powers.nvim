@@ -52,6 +52,15 @@ function M.audit_dir_path(root)
   return M.state_dir_path() .. "/audits/" .. vim.fn.sha256(key):sub(1, 16)
 end
 
+---Read-only isolated latchkey handoff log directory for a project root under
+---`stdpath("state")/agent-powers/latchkey/<hash>`. Side-effect-free for dry-run planning.
+---@param root string
+---@return string
+function M.latchkey_dir_path(root)
+  local key = M.path_key(root)
+  return M.state_dir_path() .. "/latchkey/" .. vim.fn.sha256(key):sub(1, 16)
+end
+
 ---Resolve project root (nearest .git upward or cwd).
 ---@param start_path? string
 ---@return string

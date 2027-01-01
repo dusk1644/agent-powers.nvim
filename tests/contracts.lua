@@ -84,7 +84,7 @@ local ok_test, test_err = pcall(function()
   assert_true(health_err_text:find("typo_field", 1, true) ~= nil, "healthcheck reports invalid workflow.json errors")
 
   ap.setup({ user_workflows_dir = tmp_state .. "/empty_user_wfs" })
-  assert_eq(#ap.workflows(), 3, "workflows() exposes built-in sdd, audit, wiki")
+  assert_eq(#ap.workflows(), 4, "workflows() exposes built-in sdd, audit, latchkey, wiki")
 
   -- 3. Atomic write safety & path normalization invariants
   assert_eq(state.normalize("//server/share/"), "//server/share", "state.normalize preserves UNC prefix")

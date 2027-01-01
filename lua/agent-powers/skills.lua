@@ -165,10 +165,24 @@ function M.collect(opts)
   return out
 end
 
+local function profile_skill_dir(profile_name)
+  if type(profile_name) ~= "string" or profile_name == "" then
+    return nil
+  end
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if ok_ab and type(ab) == "table" and type(ab.profile) == "function" then
+    local prof = ab.profile(profile_name)
+    if type(prof) == "table" and type(prof.skill_dir) == "string" and prof.skill_dir ~= "" then
+      return normalize(vim.fn.expand(prof.skill_dir))
+    end
+  end
+  return nil
+end
+
 ---Target skill directories for each scope.
----`"detected"` / `"all"` scan actually installed CLI Agents (via `agent-buffer.runnable_profiles()`)
----plus existing user CLI config roots so skills are installed for every active CLI without
----creating unused home directories for uninstalled CLIs.
+---`"detected"` scans installed CLI Agents (via `agent-buffer.runnable_profiles()` and each
+---profile's `skill_dir` metadata) plus existing user CLI config roots so skills are installed
+---for every active CLI without hardcoding CLI lists or creating unused home directories.
 ---@param scope? "detected"|"all"|"agents"|"claude"|"gemini"|"project"
 ---@param project_root? string
 ---@return { scope: string, dir: string }[]
@@ -195,49 +209,61 @@ function M.targets(scope, project_root)
     }
   end
 
-  local runnable = runtime.available_profiles() or {}
-  local want_agents = vim.fn.isdirectory(normalize(vim.fn.expand("~/.agents"))) == 1
-  local want_claude = vim.fn.isdirectory(normalize(vim.fn.expand("~/.claude"))) == 1
-  local want_gemini = vim.fn.isdirectory(normalize(vim.fn.expand("~/.gemini/config"))) == 1
+  local out = {}
+  local seen = {}
+  local key_agents = state.path_key(home_agents)
+  local key_claude = state.path_key(home_claude)
+  local key_gemini = state.path_key(home_gemini)
 
-  for _, name in ipairs(runnable) do
-    if name == "claude" then
-      want_claude = true
-    elseif name == "agy" or name == "gemini" then
-      want_gemini = true
-    else
-      want_agents = true
+  local function push_target(label, dir)
+    local k = state.path_key(dir)
+    if not seen[k] then
+      seen[k] = true
+      out[#out + 1] = { scope = label, dir = dir }
     end
   end
 
-  local out = {}
-  if want_agents then
-    out[#out + 1] = { scope = "agents", dir = home_agents }
+  if vim.fn.isdirectory(normalize(vim.fn.expand("~/.agents"))) == 1 then
+    push_target("agents", home_agents)
   end
-  if want_claude then
-    out[#out + 1] = { scope = "claude", dir = home_claude }
+  if vim.fn.isdirectory(normalize(vim.fn.expand("~/.claude"))) == 1 then
+    push_target("claude", home_claude)
   end
-  if want_gemini then
-    out[#out + 1] = { scope = "gemini", dir = home_gemini }
+  if vim.fn.isdirectory(normalize(vim.fn.expand("~/.gemini/config"))) == 1 then
+    push_target("gemini", home_gemini)
   end
+
+  local runnable = runtime.available_profiles() or {}
+  for _, name in ipairs(runnable) do
+    local dir = profile_skill_dir(name) or home_agents
+    local k = state.path_key(dir)
+    local label = name
+    if k == key_agents then
+      label = "agents"
+    elseif k == key_claude then
+      label = "claude"
+    elseif k == key_gemini then
+      label = "gemini"
+    end
+    push_target(label, dir)
+  end
+
   if #out == 0 then
     out[1] = { scope = "agents", dir = home_agents }
   end
   return out
 end
 
----Return the primary skill directory read by a specific CLI profile.
+---Return the primary skill directory read by a specific CLI profile (data-driven via `profile.skill_dir`).
 ---@param profile_name? string
 ---@param project_root? string
 ---@return string
 function M.target_for_profile(profile_name, project_root)
-  local scope = "agents"
-  if profile_name == "claude" then
-    scope = "claude"
-  elseif profile_name == "agy" or profile_name == "gemini" then
-    scope = "gemini"
+  local declared = profile_skill_dir(profile_name)
+  if declared then
+    return declared
   end
-  return M.targets(scope, project_root)[1].dir
+  return M.targets("agents", project_root)[1].dir
 end
 
 ---Sync built-in SKILL.md files safely.
