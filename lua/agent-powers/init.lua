@@ -1,12 +1,14 @@
 -- Public facade for agent-powers.nvim.
--- Native CLI Skill Workflow Toolkit (SDD, Fresh-Context Audit, Latchkey Relay, Git-Backed LLM Wiki)
--- built strictly on top of agent-buffer.nvim's public API.
+-- Native CLI Skill Workflow Toolkit (SDD, Fresh-Context Audit, Git-Backed LLM Wiki)
+-- plus 1-to-1 background dialog Watch, built strictly on top of agent-buffer.nvim's public API.
 
 local commands = require("agent-powers.commands")
 local config = require("agent-powers.config")
 local launcher = require("agent-powers.launcher")
+local runtime = require("agent-powers.runtime")
 local skills = require("agent-powers.skills")
 local state = require("agent-powers.state")
+local watch = require("agent-powers.watch")
 
 local M = {}
 
@@ -57,9 +59,9 @@ function M.presets_panel(opts)
   return require("agent-powers.presets_ui").open(opts)
 end
 
----Launch a workflow (`sdd` | `audit` | `latchkey` | `wiki`, or a User Workflow) using its shortest CLI-native Skill invocation.
+---Launch a workflow (`sdd` | `audit` | `wiki`, or a User Workflow) using its shortest CLI-native Skill invocation.
 ---@param workflow string
----@param opts? { root?: string, mode?: string, policy?: string, latchkey?: table, max_steps?: integer, profile?: string, roles?: table, cli?: string, args?: string, fresh?: boolean, reuse?: boolean, submit?: boolean, dry_run?: boolean, win?: integer }
+---@param opts? { root?: string, mode?: string, profile?: string, roles?: table, cli?: string, args?: string, fresh?: boolean, reuse?: boolean, submit?: boolean, dry_run?: boolean, win?: integer }
 ---@return integer|nil bufnr, string|nil err, table|nil plan
 function M.launch(workflow, opts)
   return launcher.launch(workflow, opts)
@@ -67,7 +69,22 @@ end
 
 M.format_invoke = launcher.format_invoke
 M.effective_mode = launcher.effective_mode
-M.effective_policy = launcher.effective_policy
+M.effective_policy = watch.effective_policy
+M.watch = watch.watch
+M.unwatch = watch.unwatch
+M.watch_status = watch.status
+M.watch_list = watch.list
+M.watch_count = watch.count
+M.is_watcher = watch.is_watcher
+M.resolve_role = runtime.resolve_profile
+M.resolve_watcher = runtime.resolve_watcher
+M.validate_user_workflows = config.validate_user_workflows
+
+---Return a read-only copy of built-in workflow profile presets (`solo` | `collaborative` | `audit_focused`).
+---@return table<string, table>
+function M.profiles()
+  return vim.deepcopy(config.PROFILES)
+end
 
 local function resolve_git_exe()
   local ok_ab, ab = pcall(require, "agent-buffer")
@@ -194,9 +211,11 @@ function M.link_skills(opts)
       vim.log.levels.WARN
     )
   else
-    notify(("linked %d skill dir(s) (%d already linked%s)"):format(
+    local pruned_n = type(res.pruned) == "table" and #res.pruned or 0
+    notify(("linked %d skill dir(s) (%d already linked%s%s)"):format(
       res.linked,
       res.skipped,
+      pruned_n > 0 and (", " .. pruned_n .. " pruned") or "",
       res.fallback_copied > 0 and (", " .. res.fallback_copied .. " copied fallback") or ""
     ))
   end

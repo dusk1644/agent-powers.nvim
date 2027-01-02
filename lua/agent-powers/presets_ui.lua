@@ -1,7 +1,7 @@
--- Minimal 3-Pane Floating Workflow Composer for agent-powers.nvim (`:AgentPowersPresets` / `<leader>pp`).
+-- Minimal 3-Pane Floating Workflow Composer for agent-powers.nvim (`:AgentPowersPresets`).
 -- Layout:
 --   Pane 1 · Workflow   — Pick SDD / Audit / Wiki
---   Pane 2 · Mode       — Pick Preset (team) / Simple (solo); Wiki shows Simple only
+--   Pane 2 · Mode       — Pick Preset (team) / Simple (solo)
 --   Pane 3 · Roles      — Inspect & assign CLI Agents and concise role notes (Wiki shows 1 selectable Agent)
 --   Footer              — Minimal single-line key legend
 -- Strictly a composer & configurator: Prepare opens the Agent buffer with a prefilled Skill command
@@ -18,10 +18,9 @@ local active_session = nil
 
 local function build_workflow_items()
   local items = {
-    { id = "sdd", name = "SDD", tag = "/sdd", supports_mode = true, builtin = true },
-    { id = "audit", name = "Audit", tag = "/audit", supports_mode = true, builtin = true },
-    { id = "latchkey", name = "Latchkey", tag = "/latchkey", supports_mode = false, supports_policy = true, builtin = true },
-    { id = "wiki", name = "Wiki", tag = "/wiki", supports_mode = false, builtin = true },
+    { id = "sdd", name = "SDD", tag = "/sdd", role = "main", supports_mode = true, builtin = true },
+    { id = "audit", name = "Audit", tag = "/audit", role = "auditor", supports_mode = true, builtin = true },
+    { id = "wiki", name = "Wiki", tag = "/wiki", role = "wiki", supports_mode = false, builtin = true },
   }
   local user = config.validate_user_workflows()
   for _, wf in ipairs(user.ordered or {}) do
@@ -42,22 +41,11 @@ local MODE_ITEMS = {
   { id = "simple", name = "Simple", sub = "Solo agent" },
 }
 
-local POLICY_ITEMS = {
-  { id = "auto", name = "Auto", sub = "Smart guard" },
-  { id = "allow_all", name = "Allow All", sub = "Approve all" },
-  { id = "conservative", name = "Conservative", sub = "Read & test" },
-}
-
 local ROLE_ITEMS = {
   { id = "main", name = "Main", default_note = "Plan & lead", editable = false },
   { id = "worker", name = "Worker", default_note = "Execute & code", editable = true },
   { id = "helper", name = "Helper", default_note = "Search & assist", editable = true },
   { id = "auditor", name = "Auditor", default_note = "Review & guard", editable = true },
-}
-
-local LATCHKEY_ROLE_ITEMS = {
-  { id = "doer", name = "Doer", default_note = "Work & code (default: main)", editable = false, latchkey = true },
-  { id = "watcher", name = "Watcher", default_note = "Watch & approve (default: helper)", editable = false, latchkey = true },
 }
 
 local WIKI_ROLE_ITEMS = {
@@ -119,46 +107,31 @@ local function make_buf(ft)
 end
 
 local function compute_layout()
-  local cols = math.max(66, vim.o.columns)
-  local usable_h = math.max(18, vim.o.lines - vim.o.cmdheight - 1)
-  local total_w = math.max(66, math.min(92, cols - 6))
-  local card_outer_h = math.min(17, math.max(14, usable_h - 4))
+  local cols = math.max(36, vim.o.columns)
+  local usable_h = math.max(10, vim.o.lines - vim.o.cmdheight - 1)
+  local total_w = math.min(cols, math.max(math.min(66, cols), math.min(92, cols - 6)))
+  local card_outer_h = math.min(17, math.max(8, usable_h - 4))
+  if card_outer_h + 1 > usable_h then
+    card_outer_h = math.max(6, usable_h - 1)
+  end
   local total_h = card_outer_h + 1
   local origin_col = math.max(0, math.floor((cols - total_w) / 2))
   local origin_row = math.max(0, math.floor((usable_h - total_h) / 2))
 
   local gap = 1
-  local w1_out = math.max(18, math.floor(total_w * 0.24))
-  local w2_out = math.max(18, math.floor(total_w * 0.24))
-  local w3_out = math.max(28, total_w - w1_out - w2_out - gap * 2)
+  local w1_out = math.max(10, math.min(18, math.floor(total_w * 0.24)))
+  local w2_out = math.max(10, math.min(18, math.floor(total_w * 0.24)))
+  local w3_out = math.max(12, total_w - w1_out - w2_out - gap * 2)
 
   return {
-    wf = { row = origin_row, col = origin_col, width = w1_out - 2, height = card_outer_h - 2 },
-    mode = { row = origin_row, col = origin_col + w1_out + gap, width = w2_out - 2, height = card_outer_h - 2 },
-    roles = { row = origin_row, col = origin_col + w1_out + w2_out + gap * 2, width = w3_out - 2, height = card_outer_h - 2 },
+    wf = { row = origin_row, col = origin_col, width = math.max(8, w1_out - 2), height = math.max(4, card_outer_h - 2) },
+    mode = { row = origin_row, col = origin_col + w1_out + gap, width = math.max(8, w2_out - 2), height = math.max(4, card_outer_h - 2) },
+    roles = { row = origin_row, col = origin_col + w1_out + w2_out + gap * 2, width = math.max(10, w3_out - 2), height = math.max(4, card_outer_h - 2) },
     footer = { row = origin_row + card_outer_h, col = origin_col, width = w1_out + w2_out + w3_out + gap * 2, height = 1 },
   }
 end
 
-local function list_contains(list, target)
-  for _, v in ipairs(list or {}) do
-    if v == target then
-      return true
-    end
-  end
-  return false
-end
-
 local function initial_mode_idx_for(item)
-  if item.supports_policy == true then
-    local pol = launcher.effective_policy()
-    for i, p in ipairs(POLICY_ITEMS) do
-      if p.id == pol then
-        return i
-      end
-    end
-    return 1
-  end
   if item.supports_mode == false then
     return 1
   end
@@ -304,6 +277,8 @@ function M.open(opts)
       return
     end
     session.closing = true
+    local cur_win = vim.api.nvim_get_current_win()
+    local was_inside = cur_win == wins.wf or cur_win == wins.mode or cur_win == wins.roles or cur_win == wins.footer
     pcall(vim.api.nvim_del_augroup_by_id, group)
     for _, k in ipairs({ "footer", "roles", "mode", "wf" }) do
       local w = session.wins[k]
@@ -311,8 +286,6 @@ function M.open(opts)
         pcall(vim.api.nvim_win_close, w, true)
       end
     end
-    local cur_win = vim.api.nvim_get_current_win()
-    local was_inside = cur_win == wins.wf or cur_win == wins.mode or cur_win == wins.roles or cur_win == wins.footer
     if active_session == session then
       active_session = nil
     end
@@ -341,9 +314,6 @@ function M.open(opts)
 
   local function visible_modes()
     local wf = selected_wf()
-    if wf.supports_policy == true then
-      return POLICY_ITEMS
-    end
     if wf.supports_mode == false then
       return { MODE_ITEMS[2] }
     end
@@ -352,9 +322,6 @@ function M.open(opts)
 
   local function visible_roles()
     local wf = selected_wf()
-    if wf.supports_policy == true then
-      return LATCHKEY_ROLE_ITEMS
-    end
     if wf.supports_mode == false then
       if wf.id == "wiki" then
         return WIKI_ROLE_ITEMS
@@ -369,6 +336,13 @@ function M.open(opts)
         return WIKI_ROLE_ITEMS
       end
       return { ROLE_ITEMS[1] }
+    end
+    if wf.role == "wiki" then
+      local out = { WIKI_ROLE_ITEMS[1] }
+      for _, item in ipairs(ROLE_ITEMS) do
+        out[#out + 1] = item
+      end
+      return out
     end
     return ROLE_ITEMS
   end
@@ -409,13 +383,14 @@ function M.open(opts)
     local lines, spans = { "" }, {}
     session.wf_rows = {}
     local cur_id = selected_wf().id
+    local inner_w = vim.api.nvim_win_is_valid(wins.wf) and vim.api.nvim_win_get_width(wins.wf) or 16
     for i, item in ipairs(session.wf_items) do
       local is_sel = (item.id == cur_id)
       local dot = is_sel and "●" or "○"
-      lines[#lines + 1] = ("  %s %s"):format(dot, item.name)
+      lines[#lines + 1] = ("  %s %s"):format(dot, truncate(item.name, math.max(6, inner_w - 5)))
       session.wf_rows[i] = #lines
       spans[#spans + 1] = { row = #lines, hl = is_sel and "AgentPowersCompSelected" or "Normal" }
-      lines[#lines + 1] = "    " .. item.tag
+      lines[#lines + 1] = "    " .. truncate(item.tag, math.max(6, inner_w - 5))
       spans[#spans + 1] = { row = #lines, hl = "AgentPowersCompMuted" }
       if i < #session.wf_items then
         lines[#lines + 1] = ""
@@ -430,13 +405,6 @@ function M.open(opts)
   local function redraw_mode()
     local lines, spans = { "" }, {}
     session.mode_rows = {}
-    local wf = selected_wf()
-    if vim.api.nvim_win_is_valid(wins.mode) then
-      pcall(vim.api.nvim_win_set_config, wins.mode, {
-        title = wf.supports_policy == true and " 2 Policy " or " 2 Mode ",
-        title_pos = "left",
-      })
-    end
     local modes = visible_modes()
     local cur_m = selected_mode().id
     for i, item in ipairs(modes) do
@@ -464,37 +432,27 @@ function M.open(opts)
     session.role_idx = math.max(1, math.min(#roles_list, session.role_idx))
     local inner_w = vim.api.nvim_win_is_valid(wins.roles) and vim.api.nvim_win_get_width(wins.roles) or 34
     local roles_cfg = type(config.options.roles) == "table" and config.options.roles or {}
-    local lk_cfg = type(config.options.latchkey) == "table" and config.options.latchkey or {}
     local notes_cfg = type(config.options.role_notes) == "table" and config.options.role_notes or {}
     local runnable = runtime.available_profiles()
     local wf = selected_wf()
-    local is_simple = wf.supports_policy ~= true and selected_mode().id == "simple"
+    local primary_role = wf.role or "main"
+    local is_simple = selected_mode().id == "simple"
+    local active_profile = tostring(config.options.profile or "collaborative")
+    local main_id = runtime.resolve_profile("main", nil, { profile = active_profile })
 
     for i, item in ipairs(roles_list) do
-      local assigned, resolved
-      if item.latchkey then
-        assigned = type(lk_cfg[item.id]) == "string" and lk_cfg[item.id] ~= "" and lk_cfg[item.id] or nil
-        resolved = assigned
-        if not resolved then
-          local lk_res = runtime.resolve_latchkey()
-          resolved = lk_res and lk_res[item.id] or nil
-        end
-      else
-        assigned = type(roles_cfg[item.id]) == "string" and roles_cfg[item.id] ~= "" and roles_cfg[item.id] or nil
-        resolved = assigned
-        if not resolved then
-          local active_profile = tostring(config.options.profile or "collaborative")
-          local main_id = runtime.resolve_profile("main", nil, { profile = active_profile })
-          if item.id == "auditor" and not is_simple and active_profile ~= "solo" then
-            resolved = runtime.resolve_profile("auditor", main_id, { profile = active_profile })
-          elseif item.id == "main" or item.id == "wiki" or not is_simple then
-            resolved = runtime.resolve_profile(item.id, nil, { profile = active_profile })
-          end
+      local assigned = type(roles_cfg[item.id]) == "string" and roles_cfg[item.id] ~= "" and roles_cfg[item.id] or nil
+      local resolved = assigned
+      if not resolved then
+        if item.id == "auditor" and active_profile ~= "solo" and (item.id == primary_role or not is_simple) then
+          resolved = runtime.resolve_profile("auditor", main_id, { profile = active_profile })
+        elseif item.id == primary_role or not is_simple then
+          resolved = runtime.resolve_profile(item.id, nil, { profile = active_profile })
         end
       end
 
-      local dimmed = is_simple and item.id ~= "main" and item.id ~= "wiki"
-      local ready = resolved ~= nil and list_contains(runnable, resolved)
+      local dimmed = is_simple and item.id ~= primary_role
+      local ready = resolved ~= nil and vim.tbl_contains(runnable, resolved)
       local cli_txt = assigned or (resolved and (resolved .. "*") or "auto")
       local ptr = (i == session.role_idx and session.focus == 3) and "▸" or " "
       local dot = dimmed and "·" or (ready and "●" or "○")
@@ -511,7 +469,7 @@ function M.open(opts)
         spans[#spans + 1] = { row = #lines, s = #row1 - #dot, e = #row1, hl = ready and "AgentPowersCompReady" or "AgentPowersCompWarn" }
       end
 
-      local note = (not item.latchkey and type(notes_cfg[item.id]) == "string" and notes_cfg[item.id] ~= "") and notes_cfg[item.id] or item.default_note
+      local note = (type(notes_cfg[item.id]) == "string" and notes_cfg[item.id] ~= "") and notes_cfg[item.id] or item.default_note
       lines[#lines + 1] = "   " .. truncate(note, math.max(12, inner_w - 5))
       spans[#spans + 1] = { row = #lines, hl = "AgentPowersCompMuted" }
       if i < #roles_list then
@@ -529,29 +487,39 @@ function M.open(opts)
     if not sk_desc then
       local bundled = skills.collect({ include_runtime = true })
       local targets = skills.targets("detected")
-      local installed = 0
-      if targets[1] then
-        for _, st in ipairs(skills.status(targets[1].dir, { include_runtime = true })) do
-          if st.installed then
-            installed = installed + 1
+      local all_ready = #targets > 0
+      local min_ready = #bundled
+      for _, t in ipairs(targets) do
+        local ready_n = 0
+        for _, st in ipairs(skills.status(t.dir, { include_runtime = true })) do
+          if st.installed and st.up_to_date then
+            ready_n = ready_n + 1
           end
         end
+        if ready_n < #bundled then
+          all_ready = false
+        end
+        if ready_n < min_ready then
+          min_ready = ready_n
+        end
       end
-      sk_desc = installed == #bundled and ("skills " .. installed .. "/" .. #bundled) or "link skills"
+      sk_desc = (all_ready and min_ready == #bundled)
+        and ("skills " .. #bundled .. "/" .. #bundled)
+        or "link skills"
       session.sk_desc = sk_desc
     end
     local segs = session.focus == 3
         and {
-          { "h/l", "panes" },
+          { "h/l", "pane" },
           { "j/k", "role" },
-          { "↵", "assign agent" },
+          { "↵", "agent" },
           { "e", "note" },
-          { "g", "prepare" },
+          { "g", "go" },
           { "K", sk_desc },
           { "q", "close" },
         }
       or {
-        { "h/l", "panes" },
+        { "h/l", "pane" },
         { "j/k", "select" },
         { "↵", "prepare" },
         { "K", sk_desc },
@@ -559,10 +527,11 @@ function M.open(opts)
       }
     local parts, spans = { " " }, {}
     local col = 1
+    local sep = session.focus == 3 and "  " or "   "
     for i, s in ipairs(segs) do
       if i > 1 then
-        parts[#parts + 1] = "   "
-        col = col + 3
+        parts[#parts + 1] = sep
+        col = col + #sep
       end
       local k, d = s[1], " " .. s[2]
       spans[#spans + 1] = { row = 1, s = col, e = col + #k, hl = "AgentPowersCompFooterKey" }
@@ -595,6 +564,31 @@ function M.open(opts)
     end
   end
 
+  local function apply_workflow_idx(new_idx)
+    session.wf_idx = new_idx
+    local wf = selected_wf()
+    session.mode_idx = initial_mode_idx_for(wf)
+    session.role_idx = math.max(1, math.min(#visible_roles(), session.role_idx))
+    ap.configure({ default_workflow = wf.id })
+    emit_change("workflow", "default_workflow", wf.id)
+  end
+
+  local function apply_mode_idx(new_idx)
+    session.mode_idx = new_idx
+    local wf = selected_wf()
+    if wf.supports_mode ~= false then
+      local m_id = selected_mode().id
+      local cleared_wm = { [wf.id] = vim.NIL }
+      if type(config.options.workflow_modes) == "table" then
+        for k in pairs(config.options.workflow_modes) do
+          cleared_wm[k] = vim.NIL
+        end
+      end
+      ap.configure({ mode = m_id, workflow_modes = cleared_wm })
+      emit_change("mode", "mode", m_id)
+    end
+  end
+
   local function sync_idx_from_cursor(pane_idx)
     local win_map = { wins.wf, wins.mode, wins.roles }
     local rows_map = { session.wf_rows, session.mode_rows, session.role_rows }
@@ -615,25 +609,10 @@ function M.open(opts)
       return false
     end
     if pane_idx == 1 and session.wf_idx ~= matched then
-      session.wf_idx = matched
-      local wf = selected_wf()
-      session.mode_idx = initial_mode_idx_for(wf)
-      session.role_idx = math.max(1, math.min(#visible_roles(), session.role_idx))
-      ap.configure({ default_workflow = wf.id })
-      emit_change("workflow", "default_workflow", wf.id)
+      apply_workflow_idx(matched)
       return true
     elseif pane_idx == 2 and session.mode_idx ~= matched then
-      session.mode_idx = matched
-      local wf = selected_wf()
-      if wf.supports_policy == true then
-        local pol_id = selected_mode().id
-        ap.configure({ latchkey = { policy = pol_id } })
-        emit_change("latchkey_policy", "policy", pol_id)
-      elseif wf.supports_mode ~= false then
-        local m_id = selected_mode().id
-        ap.configure({ mode = m_id, workflow_modes = { sdd = vim.NIL, audit = vim.NIL } })
-        emit_change("mode", "mode", m_id)
-      end
+      apply_mode_idx(matched)
       return true
     elseif pane_idx == 3 and session.role_idx ~= matched then
       session.role_idx = matched
@@ -650,8 +629,6 @@ function M.open(opts)
     close_session()
     if type(opts.on_prepare) == "function" then
       opts.on_prepare(wf_id, mode_id)
-    elseif wf.supports_policy == true then
-      ap.launch(wf_id, { root = opts.root, policy = mode_id, submit = false })
     else
       ap.launch(wf_id, { root = opts.root, mode = wf.supports_mode ~= false and mode_id or nil, submit = false })
     end
@@ -665,20 +642,14 @@ function M.open(opts)
     for _, name in ipairs(runnable) do
       choices[#choices + 1] = name
     end
-    local prompt = role.id == "wiki" and "Assign Agent for Wiki:"
-      or (role.latchkey and ("Assign Agent for Latchkey %s:"):format(role.name) or ("Assign Agent for %s:"):format(role.name))
+    local prompt = role.id == "wiki" and "Assign Agent for Wiki:" or ("Assign Agent for %s:"):format(role.name)
     vim.ui.select(choices, { prompt = prompt }, function(sel)
       if not sel then
         return
       end
       local val = sel == "auto" and vim.NIL or sel
-      if role.latchkey then
-        ap.configure({ latchkey = { [role.id] = val } })
-        emit_change("latchkey_role", role.id, val == vim.NIL and nil or val)
-      else
-        ap.configure({ roles = { [role.id] = val } })
-        emit_change("role", role.id, val == vim.NIL and nil or val)
-      end
+      ap.configure({ roles = { [role.id] = val } })
+      emit_change("role", role.id, val == vim.NIL and nil or val)
       redraw_all()
     end)
   end
@@ -687,7 +658,7 @@ function M.open(opts)
     sync_idx_from_cursor(3)
     local role = selected_role()
     if not role.editable then
-      vim.notify("agent-powers: Main role identity stays fixed", vim.log.levels.INFO)
+      vim.notify(("agent-powers: %s role note is fixed"):format(role.name), vim.log.levels.INFO)
       return
     end
     local cur = (config.options.role_notes and config.options.role_notes[role.id]) or role.default_note
@@ -713,31 +684,18 @@ function M.open(opts)
     vim.keymap.set("n", "<Tab>", function() focus_pane((idx % 3) + 1) end, bopts)
     vim.keymap.set("n", "<S-Tab>", function() focus_pane(((idx + 1) % 3) + 1) end, bopts)
     vim.keymap.set("n", "h", function() if idx > 1 then focus_pane(idx - 1) end end, bopts)
+    vim.keymap.set("n", "<Left>", function() if idx > 1 then focus_pane(idx - 1) end end, bopts)
     vim.keymap.set("n", "<C-h>", function() if idx > 1 then focus_pane(idx - 1) end end, bopts)
     vim.keymap.set("n", "l", function() if idx < 3 then focus_pane(idx + 1) end end, bopts)
+    vim.keymap.set("n", "<Right>", function() if idx < 3 then focus_pane(idx + 1) end end, bopts)
     vim.keymap.set("n", "<C-l>", function() if idx < 3 then focus_pane(idx + 1) end end, bopts)
 
     local function step(delta)
       if idx == 1 then
-        session.wf_idx = ((session.wf_idx - 1 + delta) % #session.wf_items) + 1
-        local wf = selected_wf()
-        session.mode_idx = initial_mode_idx_for(wf)
-        session.role_idx = math.max(1, math.min(#visible_roles(), session.role_idx))
-        ap.configure({ default_workflow = wf.id })
-        emit_change("workflow", "default_workflow", wf.id)
+        apply_workflow_idx(((session.wf_idx - 1 + delta) % #session.wf_items) + 1)
       elseif idx == 2 then
         local modes = visible_modes()
-        session.mode_idx = ((session.mode_idx - 1 + delta) % #modes) + 1
-        local wf = selected_wf()
-        if wf.supports_policy == true then
-          local pol_id = selected_mode().id
-          ap.configure({ latchkey = { policy = pol_id } })
-          emit_change("latchkey_policy", "policy", pol_id)
-        elseif wf.supports_mode ~= false then
-          local m_id = selected_mode().id
-          ap.configure({ mode = m_id, workflow_modes = { sdd = vim.NIL, audit = vim.NIL } })
-          emit_change("mode", "mode", m_id)
-        end
+        apply_mode_idx(((session.mode_idx - 1 + delta) % #modes) + 1)
       else
         local roles_list = visible_roles()
         session.role_idx = ((session.role_idx - 1 + delta) % #roles_list) + 1
@@ -747,8 +705,10 @@ function M.open(opts)
 
     vim.keymap.set("n", "j", function() step(1) end, bopts)
     vim.keymap.set("n", "<Down>", function() step(1) end, bopts)
+    vim.keymap.set("n", "<C-j>", function() step(1) end, bopts)
     vim.keymap.set("n", "k", function() step(-1) end, bopts)
     vim.keymap.set("n", "<Up>", function() step(-1) end, bopts)
+    vim.keymap.set("n", "<C-k>", function() step(-1) end, bopts)
 
     if idx == 3 then
       vim.keymap.set("n", "<CR>", pick_role_agent, bopts)
@@ -762,10 +722,12 @@ function M.open(opts)
     vim.keymap.set("n", "g", prepare_selected, bopts)
     vim.keymap.set("n", "K", function()
       ap.link_skills({ scope = "detected" })
+      session.sk_desc = nil
       redraw_all()
     end, bopts)
     vim.keymap.set("n", "q", close_session, bopts)
     vim.keymap.set("n", "<Esc>", close_session, bopts)
+    vim.keymap.set("n", "<C-c>", close_session, bopts)
   end
 
   bind_keys(bufs.wf, 1)

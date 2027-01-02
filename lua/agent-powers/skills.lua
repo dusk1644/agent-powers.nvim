@@ -1,5 +1,5 @@
 -- Built-in Skill discovery and safe link/sync installer.
--- Discovers agent-powers built-in skills (`sdd`, `audit`, `wiki`, `engineering-principles`)
+-- Discovers agent-powers built-in skills (`sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`)
 -- plus sibling/loaded agent-buffer runtime skills (`buffer`), targeting detected CLI Agent
 -- skill roots cleanly without silently overwriting user-modified SKILL.md files.
 
@@ -27,10 +27,11 @@ end
 local write_atomic = state.write_file_atomic
 
 local function scan_skills_in(dir)
-  if type(dir) ~= "string" or dir == "" or vim.fn.isdirectory(dir) ~= 1 then
+  local norm_dir = (type(dir) == "string" and dir ~= "") and normalize(dir) or nil
+  if not norm_dir or vim.fn.isdirectory(norm_dir) ~= 1 then
     return {}
   end
-  local matches = vim.fn.glob(dir .. "/*/SKILL.md", false, true)
+  local matches = vim.fn.glob(norm_dir .. "/*/SKILL.md", false, true)
   table.sort(matches)
   local out = {}
   for _, file in ipairs(matches) do
@@ -56,8 +57,8 @@ end
 ---Resolve the root directory of agent-buffer.nvim when loaded or installed as a sibling.
 ---@return string|nil
 function M.runtime_root()
-  local ab = package.loaded["agent-buffer"]
-  if type(ab) == "table" and type(ab.setup) == "function" then
+  local ok_ab, ab = pcall(require, "agent-buffer")
+  if ok_ab and type(ab) == "table" and type(ab.setup) == "function" then
     local info = debug.getinfo(ab.setup, "S")
     local root = info and paths.plugin_root_from_source(info.source, "lua/agent-buffer/init.lua") or nil
     if root and vim.fn.isdirectory(root .. "/skills") == 1 then
@@ -187,7 +188,7 @@ end
 ---@param project_root? string
 ---@return { scope: string, dir: string }[]
 function M.targets(scope, project_root)
-  scope = scope or "detected"
+  scope = (type(scope) == "string" and vim.trim(scope) ~= "") and vim.trim(scope) or "detected"
   local home_agents = normalize(vim.fn.expand("~/.agents/skills"))
   local home_claude = normalize(vim.fn.expand("~/.claude/skills"))
   local home_gemini = normalize(vim.fn.expand("~/.gemini/config/skills"))
@@ -207,6 +208,12 @@ function M.targets(scope, project_root)
       { scope = "claude", dir = home_claude },
       { scope = "gemini", dir = home_gemini },
     }
+  elseif scope ~= "detected" then
+    vim.notify(
+      ("agent-powers: unknown skill scope '%s' (expected detected|all|agents|claude|gemini|project)"):format(scope),
+      vim.log.levels.WARN
+    )
+    return {}
   end
 
   local out = {}
@@ -266,13 +273,7 @@ function M.target_for_profile(profile_name, project_root)
   return M.targets("agents", project_root)[1].dir
 end
 
----Sync built-in SKILL.md files safely.
----Skips existing files with differing content unless opts.force == true (which backs up first).
----@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
----@return { copied: integer, skipped: integer, conflicts: string[], failed: string[], backed_up: string[], targets: string[], skills: string[] }
-function M.sync(opts)
-  opts = opts or {}
-  local skills = M.collect(opts)
+local function resolve_target_dirs(opts)
   local dirs = {}
   if type(opts.target_dirs) == "table" and #opts.target_dirs > 0 then
     for _, d in ipairs(opts.target_dirs) do
@@ -283,6 +284,34 @@ function M.sync(opts)
       dirs[#dirs + 1] = t.dir
     end
   end
+  return dirs
+end
+
+local function copy_references(src_dir, dest_dir)
+  local src_refs = src_dir .. "/references"
+  if vim.fn.isdirectory(src_refs) ~= 1 then
+    return
+  end
+  local dst_refs = dest_dir .. "/references"
+  pcall(vim.fn.mkdir, dst_refs, "p")
+  for _, rf in ipairs(vim.fn.glob(src_refs .. "/*", false, true)) do
+    if vim.fn.filereadable(rf) == 1 then
+      local rdata = read_binary(rf)
+      if rdata then
+        write_atomic(dst_refs .. "/" .. vim.fs.basename(rf), rdata)
+      end
+    end
+  end
+end
+
+---Sync built-in SKILL.md files safely.
+---Skips existing files with differing content unless opts.force == true (which backs up first).
+---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
+---@return { copied: integer, skipped: integer, conflicts: string[], failed: string[], backed_up: string[], targets: string[], skills: string[] }
+function M.sync(opts)
+  opts = opts or {}
+  local skills = M.collect(opts)
+  local dirs = resolve_target_dirs(opts)
 
   local copied = 0
   local skipped = 0
@@ -322,19 +351,7 @@ function M.sync(opts)
         if backup_ok then
           if write_atomic(dest_file, src_data) then
             copied = copied + 1
-            local src_refs = normalize(vim.fs.dirname(skill.source)) .. "/references"
-            if vim.fn.isdirectory(src_refs) == 1 then
-              local dst_refs = dest_dir .. "/references"
-              pcall(vim.fn.mkdir, dst_refs, "p")
-              for _, rf in ipairs(vim.fn.glob(src_refs .. "/*", false, true)) do
-                if vim.fn.filereadable(rf) == 1 then
-                  local rdata = read_binary(rf)
-                  if rdata then
-                    write_atomic(dst_refs .. "/" .. vim.fs.basename(rf), rdata)
-                  end
-                end
-              end
-            end
+            copy_references(normalize(vim.fs.dirname(skill.source)), dest_dir)
           else
             failed[#failed + 1] = dest_file
           end
@@ -364,21 +381,12 @@ end
 ---or Symlinks (POSIX) so editing the canonical `SKILL.md` updates every CLI Agent at once.
 ---Never silently overwrites existing user directories unless `opts.force == true`.
 ---@param opts? { scope?: string, target_dirs?: string[], project_root?: string, force?: boolean, include_runtime?: boolean, only?: string|string[], extra_skills?: table[] }
----@return { linked: integer, skipped: integer, conflicts: string[], failed: string[], backed_up: string[], fallback_copied: integer, targets: string[], skills: string[] }
+---@return { linked: integer, skipped: integer, conflicts: string[], failed: string[], backed_up: string[], pruned: string[], fallback_copied: integer, targets: string[], skills: string[] }
 function M.link(opts)
   opts = opts or {}
   local uv = vim.uv or vim.loop
   local skills = M.collect(opts)
-  local dirs = {}
-  if type(opts.target_dirs) == "table" and #opts.target_dirs > 0 then
-    for _, d in ipairs(opts.target_dirs) do
-      dirs[#dirs + 1] = normalize(d)
-    end
-  else
-    for _, t in ipairs(M.targets(opts.scope, opts.project_root)) do
-      dirs[#dirs + 1] = t.dir
-    end
-  end
+  local dirs = resolve_target_dirs(opts)
 
   local linked = 0
   local skipped = 0
@@ -391,9 +399,70 @@ function M.link(opts)
     skill_names[#skill_names + 1] = sk.name
   end
 
+  local owned_prefixes = {}
+  local seen_owned = {}
+  local function add_owned(dir)
+    if type(dir) ~= "string" or dir == "" then
+      return
+    end
+    local logical = state.path_key(normalize(dir)) .. "/"
+    if not seen_owned[logical] then
+      seen_owned[logical] = true
+      owned_prefixes[#owned_prefixes + 1] = logical
+    end
+    local real = realpath_norm(dir)
+    if type(real) == "string" and real ~= "" then
+      local real_key = state.path_key(real) .. "/"
+      if not seen_owned[real_key] then
+        seen_owned[real_key] = true
+        owned_prefixes[#owned_prefixes + 1] = real_key
+      end
+    end
+  end
+  add_owned(M.plugin_root() .. "/skills")
+  add_owned(config.user_workflows_dir())
+  add_owned(type(M.runtime_root()) == "string" and M.runtime_root() ~= "" and (M.runtime_root() .. "/skills") or nil)
+  local extra_dirs = type(config.options.extra_skill_dirs) == "table" and config.options.extra_skill_dirs or {}
+  for _, dir in ipairs(extra_dirs) do
+    add_owned(dir)
+  end
+  local function is_owned_target(norm_target)
+    for _, pref in ipairs(owned_prefixes) do
+      if norm_target:sub(1, #pref) == pref then
+        return true
+      end
+    end
+    return false
+  end
+  local pruned = {}
+
   for _, target_root in ipairs(dirs) do
     if vim.fn.isdirectory(target_root) == 0 then
       pcall(vim.fn.mkdir, target_root, "p")
+    else
+      -- Sweep dangling links that previously pointed to retired bundled, runtime, or user-workflow skills.
+      local scan = uv.fs_scandir(target_root)
+      while scan do
+        local name, ftype = uv.fs_scandir_next(scan)
+        if not name then
+          break
+        end
+        if ftype == "link" or ftype == nil then
+          local full = target_root .. "/" .. name
+          local st = uv.fs_lstat(full)
+          if st and st.type == "link" and realpath_norm(full) == nil then
+            local raw_target = uv.fs_readlink(full)
+            if type(raw_target) == "string" and raw_target ~= "" then
+              local norm_target = state.path_key(normalize(raw_target:gsub("^\\\\%?\\", "")))
+              if is_owned_target(norm_target) then
+                if uv.fs_unlink(full) or uv.fs_rmdir(full) then
+                  pruned[#pruned + 1] = full
+                end
+              end
+            end
+          end
+        end
+      end
     end
     for _, skill in ipairs(skills) do
       local src_dir = normalize(vim.fs.dirname(skill.source))
@@ -415,7 +484,10 @@ function M.link(opts)
         elseif not opts.force then
           conflicts[#conflicts + 1] = dest_dir
         else
-          local bak = dest_dir .. ".bak." .. os.date("%Y%m%d%H%M%S")
+          -- Store forced directory backups outside `<target_root>/*/SKILL.md` so CLI Agents do not discover duplicates.
+          local bak_dir = target_root .. "/.backups"
+          pcall(vim.fn.mkdir, bak_dir, "p")
+          local bak = bak_dir .. "/" .. skill.name .. ".bak." .. os.date("%Y%m%d%H%M%S")
           local ok_mv = uv.fs_rename(dest_dir, bak)
           if ok_mv then
             backed_up[#backed_up + 1] = bak
@@ -439,19 +511,7 @@ function M.link(opts)
           local dest_file = dest_dir .. "/SKILL.md"
           if write_atomic(dest_file, src_data) then
             fallback_copied = fallback_copied + 1
-            local src_refs = src_dir .. "/references"
-            if vim.fn.isdirectory(src_refs) == 1 then
-              local dst_refs = dest_dir .. "/references"
-              pcall(vim.fn.mkdir, dst_refs, "p")
-              for _, rf in ipairs(vim.fn.glob(src_refs .. "/*", false, true)) do
-                if vim.fn.filereadable(rf) == 1 then
-                  local rdata = read_binary(rf)
-                  if rdata then
-                    write_atomic(dst_refs .. "/" .. vim.fs.basename(rf), rdata)
-                  end
-                end
-              end
-            end
+            copy_references(src_dir, dest_dir)
           else
             failed[#failed + 1] = dest_file
           end
@@ -466,6 +526,7 @@ function M.link(opts)
     conflicts = conflicts,
     failed = failed,
     backed_up = backed_up,
+    pruned = pruned,
     fallback_copied = fallback_copied,
     targets = dirs,
     skills = skill_names,

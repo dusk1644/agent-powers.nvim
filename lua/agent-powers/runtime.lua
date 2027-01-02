@@ -22,15 +22,6 @@ function M.available_profiles()
   return {}, nil
 end
 
-local function list_contains(list, target)
-  for _, item in ipairs(list) do
-    if item == target then
-      return true
-    end
-  end
-  return false
-end
-
 ---Resolve a runnable CLI Agent profile for a workflow role.
 ---Validates explicit roles and default_profile against runnable executables.
 ---When `avoid_profile` is set (e.g. independent auditor avoiding main), prefers a different runnable CLI.
@@ -48,7 +39,7 @@ function M.resolve_profile(role, avoid_profile, opts)
   end
 
   if type(explicit) == "string" and explicit ~= "" then
-    if not list_contains(runnable, explicit) then
+    if not vim.tbl_contains(runnable, explicit) then
       return nil, ("configured profile '%s' for role '%s' is not runnable"):format(explicit, role)
     end
     if avoid_profile and explicit == avoid_profile then
@@ -75,83 +66,77 @@ function M.resolve_profile(role, avoid_profile, opts)
         return name, nil
       end
     end
-    local fallback = (default_prof and list_contains(runnable, default_prof)) and default_prof or runnable[1]
+    local fallback = (default_prof and vim.tbl_contains(runnable, default_prof)) and default_prof or runnable[1]
     return fallback, "single-profile fallback: using fresh-context session on " .. fallback .. " (no alternate CLI profile available)"
   end
 
-  if default_prof and list_contains(runnable, default_prof) then
+  if default_prof and vim.tbl_contains(runnable, default_prof) then
     return default_prof, nil
   end
   return runnable[1], nil
 end
 
-local VALID_LATCHKEY_POLICIES = {
-  auto = true,
-  allow_all = true,
-  conservative = true,
-}
-
----Resolve Latchkey's dedicated pair (`doer`, `watcher`), approval `policy`, and `max_steps`.
----Unspecified `doer` falls back to `roles.main`; unspecified `watcher` falls back to `roles.helper`
----(which in turn resolves to `default_profile` / runnable CLI when unset).
----@param opts? { roles?: table, profile?: string, latchkey?: table, policy?: string, max_steps?: integer }
----@return { doer: string, watcher: string, policy: string, max_steps: integer, doer_inherited: boolean, watcher_inherited: boolean }|nil, string|nil err
-function M.resolve_latchkey(opts)
+---Resolve a runnable CLI Agent profile for a 1-to-1 background dialog Watcher.
+---Precedence:
+---  1. Explicit `opts.watcher` / `opts.watch.watcher` / `config.options.watch.watcher`
+---  2. Explicit `roles.helper` (from `opts.roles` or `config.options.roles`)
+---  3. First runnable profile NOT in `avoid_profiles` (heterogeneous default without hardcoding a CLI)
+---  4. `default_profile` (if runnable) or `runnable[1]` (single-CLI fallback)
+---@param avoid_profiles? string|string[]
+---@param opts? { watcher?: string, watch?: table, roles?: table }
+---@return string|nil profile, string|nil err
+function M.resolve_watcher(avoid_profiles, opts)
   opts = opts or {}
-  local cfg_lk = type(config.options.latchkey) == "table" and config.options.latchkey or {}
-  local ov_lk = type(opts.latchkey) == "table" and opts.latchkey or {}
+  local cfg_w = type(config.options.watch) == "table" and config.options.watch or {}
+  local ov_w = type(opts.watch) == "table" and opts.watch or {}
+  local roles_cfg = type(opts.roles) == "table" and opts.roles or (config.options.roles or {})
 
-  local raw_policy = opts.policy or ov_lk.policy or cfg_lk.policy or "auto"
-  if type(raw_policy) ~= "string" or not VALID_LATCHKEY_POLICIES[raw_policy] then
-    return nil,
-      ("invalid latchkey policy '%s' (expected 'auto', 'allow_all', or 'conservative')"):format(
-        tostring(raw_policy)
-      )
+  local runnable, default_prof = M.available_profiles()
+  if #runnable == 0 then
+    return nil, "no runnable CLI Agent profile found for watcher"
   end
 
-  local raw_steps = opts.max_steps or ov_lk.max_steps or cfg_lk.max_steps or 10
-  local max_steps = math.max(1, math.floor(tonumber(raw_steps) or 10))
-
-  local runnable = M.available_profiles()
-  local explicit_doer = (type(ov_lk.doer) == "string" and ov_lk.doer ~= "") and ov_lk.doer
-    or ((type(cfg_lk.doer) == "string" and cfg_lk.doer ~= "") and cfg_lk.doer or nil)
-  local explicit_watcher = (type(ov_lk.watcher) == "string" and ov_lk.watcher ~= "") and ov_lk.watcher
-    or ((type(cfg_lk.watcher) == "string" and cfg_lk.watcher ~= "") and cfg_lk.watcher or nil)
-
-  local doer, doer_err
-  if explicit_doer then
-    if not list_contains(runnable, explicit_doer) then
-      return nil, ("configured profile '%s' for latchkey doer is not runnable"):format(explicit_doer)
-    end
-    doer = explicit_doer
-  else
-    doer, doer_err = M.resolve_profile("main", nil, opts)
-    if not doer then
-      return nil, doer_err
-    end
-  end
-
-  local watcher, watcher_err
+  local explicit_watcher = (type(opts.watcher) == "string" and opts.watcher ~= "") and opts.watcher
+    or ((type(ov_w.watcher) == "string" and ov_w.watcher ~= "") and ov_w.watcher)
+    or ((type(cfg_w.watcher) == "string" and cfg_w.watcher ~= "") and cfg_w.watcher or nil)
   if explicit_watcher then
-    if not list_contains(runnable, explicit_watcher) then
-      return nil, ("configured profile '%s' for latchkey watcher is not runnable"):format(explicit_watcher)
+    if not vim.tbl_contains(runnable, explicit_watcher) then
+      return nil, ("configured profile '%s' for dialog watcher is not runnable"):format(explicit_watcher)
     end
-    watcher = explicit_watcher
-  else
-    watcher, watcher_err = M.resolve_profile("helper", nil, opts)
-    if not watcher then
-      return nil, watcher_err
+    return explicit_watcher, nil
+  end
+
+  local explicit_helper = (type(roles_cfg.helper) == "string" and roles_cfg.helper ~= "") and roles_cfg.helper or nil
+  if explicit_helper then
+    if not vim.tbl_contains(runnable, explicit_helper) then
+      return nil, ("configured profile '%s' for role 'helper' is not runnable"):format(explicit_helper)
+    end
+    return explicit_helper, nil
+  end
+
+  local avoid_set = {}
+  if type(avoid_profiles) == "string" and avoid_profiles ~= "" then
+    avoid_set[avoid_profiles] = true
+  elseif type(avoid_profiles) == "table" then
+    for _, p in ipairs(avoid_profiles) do
+      if type(p) == "string" and p ~= "" then
+        avoid_set[p] = true
+      end
     end
   end
 
-  return {
-    doer = doer,
-    watcher = watcher,
-    policy = raw_policy,
-    max_steps = max_steps,
-    doer_inherited = explicit_doer == nil,
-    watcher_inherited = explicit_watcher == nil,
-  }, nil
+  if default_prof and vim.tbl_contains(runnable, default_prof) and not avoid_set[default_prof] then
+    return default_prof, nil
+  end
+  for _, name in ipairs(runnable) do
+    if not avoid_set[name] then
+      return name, nil
+    end
+  end
+  if default_prof and vim.tbl_contains(runnable, default_prof) then
+    return default_prof, nil
+  end
+  return runnable[1], nil
 end
 
 ---Inspect an agent-buffer profile's command arguments for session-resume flags

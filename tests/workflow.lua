@@ -80,9 +80,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(ap.format_invoke("sdd", "claude", nil, "preset"), "/sdd [preset] ", "claude SDD preset invocation")
   assert_eq(ap.format_invoke("sdd", "claude", "add caching", "simple"), "/sdd [simple] add caching", "claude SDD simple with args")
   assert_eq(ap.format_invoke("audit", "codex", nil, "preset"), "$audit [preset] ", "codex Audit preset invocation")
-  assert_eq(ap.format_invoke("latchkey", "claude", nil, "auto"), "/latchkey [auto] ", "claude Latchkey auto policy invocation")
-  assert_eq(ap.format_invoke("latchkey", "codex", "finish migration", "conservative"), "$latchkey [conservative] finish migration", "codex Latchkey conservative with args")
-  assert_eq(ap.format_invoke("latchkey", "pi", nil, "allow_all"), "/skill:latchkey [allow_all] ", "pi reads /skill: prefix from agent-buffer profile")
+  assert_eq(ap.format_invoke("sdd", "pi", nil, "preset"), "/skill:sdd [preset] ", "pi reads /skill: prefix from agent-buffer profile")
   assert_eq(ap.format_invoke("sdd", "copilot", nil, "preset"), "/sdd [preset] ", "copilot reads / prefix from agent-buffer profile")
   assert_eq(ap.format_invoke("wiki", "claude", nil, "preset"), "/wiki ", "wiki omits mode tag")
   assert_eq(ap.format_invoke("sdd", "custom_cli", "task", "simple"), "/sdd [simple] task", "unknown custom CLI defaults to standard '/' skill invocation")
@@ -250,14 +248,14 @@ local ok_test, test_err = pcall(function()
     "concurrent audits launched within the same second get unique AVIM_AUDIT_PATH values"
   )
 
-  -- 5. Safe skill sync & live-link (includes 6 built-in skills + sibling agent-buffer `buffer` skill)
+  -- 5. Safe skill sync & live-link (includes 5 built-in skills + sibling agent-buffer `buffer` skill)
   local builtin_only = skills.builtin()
-  assert_eq(#builtin_only, 6, "agent-powers ships 6 focused skills (audit, engineering-principles, latchkey, sdd, wiki, workflow)")
+  assert_eq(#builtin_only, 5, "agent-powers ships 5 focused skills (audit, engineering-principles, sdd, wiki, workflow)")
   local all_bundled = skills.collect({ include_runtime = true })
-  assert_eq(#all_bundled, 7, "collect({ include_runtime = true }) includes agent-buffer's buffer skill")
+  assert_eq(#all_bundled, 6, "collect({ include_runtime = true }) includes agent-buffer's buffer skill")
 
   local sync1 = skills.sync({ target_dirs = { tmp_skills }, include_runtime = true })
-  assert_eq(sync1.copied, 7, "initial sync copies all 7 bundled skills (sdd, audit, latchkey, wiki, workflow, engineering-principles, buffer)")
+  assert_eq(sync1.copied, 6, "initial sync copies all 6 bundled skills (sdd, audit, wiki, workflow, engineering-principles, buffer)")
   assert_eq(#sync1.failed, 0, "successful sync reports zero failed paths")
 
   -- Unwritable destination (file blocking target directory) reports failed paths and ERROR notification
@@ -312,15 +310,15 @@ local ok_test, test_err = pcall(function()
 
   local tmp_link_skills = vim.fn.tempname()
   local link1 = skills.link({ target_dirs = { tmp_link_skills }, include_runtime = true })
-  assert_eq(link1.linked + link1.fallback_copied, 7, "skills.link installs all 7 bundled skills")
+  assert_eq(link1.linked + link1.fallback_copied, 6, "skills.link installs all 6 bundled skills")
   local link_st = skills.status(tmp_link_skills, { include_runtime = true })
-  assert_eq(#link_st, 7, "skills.status reports all 7 linked skills")
+  assert_eq(#link_st, 6, "skills.status reports all 6 linked skills")
   assert_eq(link_st[1].installed, true, "linked skill is installed")
   assert_eq(link_st[1].up_to_date, true, "linked skill is up to date")
-  if link1.linked == 7 then
+  if link1.linked == 6 then
     assert_eq(link_st[1].linked, true, "skills.status detects live junction/symlink")
     local link2 = skills.link({ target_dirs = { tmp_link_skills }, include_runtime = true })
-    assert_eq(link2.skipped, 7, "skills.link is idempotent on already-linked directories")
+    assert_eq(link2.skipped, 6, "skills.link is idempotent on already-linked directories")
   end
   vim.fn.delete(tmp_link_skills, "rf")
 
@@ -368,7 +366,7 @@ local ok_test, test_err = pcall(function()
   assert_true(vim.tbl_contains(launch_comp, "db-check"), ":AgentPowersLaunch completion includes valid user workflows")
   local tmp_uwf_link = vim.fn.tempname()
   local ulink = skills.link({ target_dirs = { tmp_uwf_link }, include_runtime = true })
-  assert_eq(ulink.linked + ulink.fallback_copied, 8, "skills.link includes user workflow SKILL.md alongside 7 bundled skills")
+  assert_eq(ulink.linked + ulink.fallback_copied, 7, "skills.link includes user workflow SKILL.md alongside 6 bundled skills")
   assert_eq(vim.fn.filereadable(tmp_uwf_link .. "/db-check/SKILL.md"), 1, "user workflow SKILL.md linked into CLI skill dir")
   ap.configure({ user_workflows_dir = empty_uwf })
   vim.fn.delete(tmp_uwf, "rf")
@@ -449,66 +447,7 @@ local ok_test, test_err = pcall(function()
   assert_eq(#unchanged_changes, 0, "Prepare without changes emits zero on_change callbacks")
   assert_true(prepared_wf ~= nil and prepared_mode ~= nil, "Prepare still invokes on_prepare cleanly")
 
-  -- 6b. Latchkey workflow: default fallback (main + helper), explicit doer/watcher override, approval policies, and Composer UI
-  runtime.available_profiles = function() return { "agy", "claude", "codex" }, "claude" end
-  ap.setup({
-    roles = { main = "claude", helper = "codex" },
-    latchkey = { doer = nil, watcher = nil, policy = "auto", max_steps = 8 },
-    user_workflows_dir = empty_uwf,
-  })
-  local _, err_lk_def, plan_lk_def = ap.launch("latchkey", { root = tmp_proj, dry_run = true })
-  assert_eq(err_lk_def, nil, "latchkey default dry_run succeeds")
-  assert_eq(plan_lk_def.doer, "claude", "latchkey doer defaults to roles.main when unspecified")
-  assert_eq(plan_lk_def.watcher, "codex", "latchkey watcher defaults to roles.helper when unspecified")
-  assert_eq(plan_lk_def.cli, "claude", "latchkey foreground session launches doer (main) CLI")
-  assert_eq(plan_lk_def.policy, "auto", "latchkey defaults to auto approval policy")
-  assert_eq(plan_lk_def.invoke, "/latchkey [auto] ", "latchkey formats doer-native invocation with policy tag")
-  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_DOER, "claude", "exports AVIM_LATCHKEY_DOER")
-  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_WATCHER, "codex", "exports AVIM_LATCHKEY_WATCHER")
-  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_POLICY, "auto", "exports AVIM_LATCHKEY_POLICY")
-  assert_eq(plan_lk_def.env.AVIM_LATCHKEY_MAX_STEPS, "8", "exports AVIM_LATCHKEY_MAX_STEPS")
-  assert_true(plan_lk_def.log_path:find(state.state_dir_path() .. "/latchkey/", 1, true) == 1, "latchkey log isolated under state dir")
-  assert_eq(vim.fn.isdirectory(state.latchkey_dir_path(tmp_proj)), 0, "latchkey dry_run has zero disk side effects")
-
-  local _, err_lk_ov, plan_lk_ov = ap.launch("latchkey", {
-    root = tmp_proj,
-    latchkey = { doer = "codex", watcher = "agy", policy = "conservative" },
-    dry_run = true,
-  })
-  assert_eq(err_lk_ov, nil, "latchkey explicit override dry_run succeeds")
-  assert_eq(plan_lk_ov.doer, "codex", "latchkey honors explicit doer override")
-  assert_eq(plan_lk_ov.watcher, "agy", "latchkey honors explicit watcher override")
-  assert_eq(plan_lk_ov.cli, "codex", "latchkey launches explicit doer in foreground")
-  assert_eq(plan_lk_ov.policy, "conservative", "latchkey honors explicit policy override")
-  assert_eq(plan_lk_ov.invoke, "$latchkey [conservative] ", "latchkey invocation reflects doer prefix and policy")
-
-  local _, err_lk_bad = ap.launch("latchkey", { root = tmp_proj, policy = "yolo", dry_run = true })
-  assert_true(type(err_lk_bad) == "string" and err_lk_bad:find("invalid latchkey policy", 1, true) ~= nil, "latchkey rejects invalid policy")
-
-  local lk_comp = vim.fn.getcompletion("AgentPowersLaunch latchkey ", "cmdline")
-  assert_true(vim.tbl_contains(lk_comp, "auto") and vim.tbl_contains(lk_comp, "allow_all") and vim.tbl_contains(lk_comp, "conservative"),
-    ":AgentPowersLaunch latchkey completes all 3 approval policies")
-
-  ap.presets_panel({ root = tmp_proj, workflow = "latchkey" })
-  local lk_mode_buf, lk_roles_buf = nil, nil
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_valid(b) then
-      if vim.bo[b].filetype == "agent-powers-composer-mode" then
-        lk_mode_buf = b
-      elseif vim.bo[b].filetype == "agent-powers-composer-roles" then
-        lk_roles_buf = b
-      end
-    end
-  end
-  local lk_mode_txt = table.concat(vim.api.nvim_buf_get_lines(lk_mode_buf, 0, -1, false), "\n")
-  local lk_roles_txt = table.concat(vim.api.nvim_buf_get_lines(lk_roles_buf, 0, -1, false), "\n")
-  assert_true(lk_mode_txt:find("Auto", 1, true) ~= nil and lk_mode_txt:find("Allow All", 1, true) ~= nil and lk_mode_txt:find("Conservative", 1, true) ~= nil,
-    "Latchkey Composer Pane 2 displays all 3 approval policies")
-  assert_true(lk_roles_txt:find("Doer", 1, true) ~= nil and lk_roles_txt:find("Watcher", 1, true) ~= nil,
-    "Latchkey Composer Pane 3 displays dedicated Doer and Watcher roles")
-  require("agent-powers.presets_ui").close()
-
-  -- 6c. Data-driven profile.skill_dir targeting for custom CLIs
+  -- 6b. Data-driven profile.skill_dir targeting for custom CLIs
   local custom_skill_dir = state.normalize(tmp_skills .. "/mycli/skills")
   ab.ensure_profile("mycli", { cmd = { "mycli" }, skill_dir = custom_skill_dir, skill_prefix = "/" })
   assert_eq(skills.target_for_profile("mycli"), custom_skill_dir, "target_for_profile reads profile.skill_dir")
@@ -523,115 +462,192 @@ local ok_test, test_err = pcall(function()
   assert_true(saw_mycli_dir, "targets('detected') includes custom profile.skill_dir automatically")
   ab.remove_profile("mycli")
 
-  -- 6d. Latchkey pre-warms background Watcher (0 tokens before Enter), arms once on submit,
-  --     and prompts save-or-delete on exit (silent when unwritten, Discard deletes, Save as moves)
+  -- 6c. 1-to-1 per-Agent Dialog Watch (ap.watch / ap.unwatch / ap.watch_status / :AgentPowersWatch)
   do
-    runtime.available_profiles = function() return { "claude", "codex" }, "claude" end
+    runtime.available_profiles = function() return { "agy", "claude", "codex" }, "claude" end
     ap.setup({
-      roles = { main = "claude", helper = "codex" },
-      latchkey = { doer = nil, watcher = nil, policy = "auto", max_steps = 6 },
+      roles = { main = "claude" },
+      watch = { watcher = nil, policy = "auto" },
       user_workflows_dir = empty_uwf,
     })
-    local lk_spawns = {}
-    local lk_sends = {}
-    local lk_kills = {}
+
+    local w_spawns = {}
+    local w_kills = {}
     local orig_ab_spawn = ab.spawn
-    local orig_ab_send = ab.send
     local orig_ab_status = ab.status
-    local orig_ab_read = ab.read
     local orig_ab_kill = ab.kill
-    local orig_ensure = launcher.ensure_skill_ready
-    launcher.ensure_skill_ready = function() return true, nil end
+    local orig_ab_list = ab.list
+    local orig_ensure_watch_skill = launcher.ensure_skill_ready
+    launcher.ensure_skill_ready = function() return true end
+
+    local target_a = vim.api.nvim_create_buf(true, true)
+    local target_b = vim.api.nvim_create_buf(true, true)
+    local running_set = {
+      [target_a] = { bufnr = target_a, profile = "claude", status = "running", cwd = tmp_proj },
+      [target_b] = { bufnr = target_b, profile = "agy", status = "running", cwd = tmp_proj },
+    }
     ab.spawn = function(prof, sopts)
       local b = vim.api.nvim_create_buf(sopts.visible == true, true)
-      lk_spawns[#lk_spawns + 1] = { profile = prof, opts = vim.deepcopy(sopts), bufnr = b }
+      w_spawns[#w_spawns + 1] = { profile = prof, opts = vim.deepcopy(sopts), bufnr = b }
+      running_set[b] = { bufnr = b, profile = prof, status = "running", cwd = sopts.cwd }
       return b, nil
     end
-    ab.send = function(text, sopts)
-      lk_sends[#lk_sends + 1] = { text = text, opts = vim.deepcopy(sopts) }
-      return true
-    end
     ab.status = function(b)
-      for _, s in ipairs(lk_spawns) do
-        if s.bufnr == b then
-          return { bufnr = b, profile = s.profile, status = "running", started_at = 0 }
-        end
-      end
-      return nil
+      return running_set[b]
     end
-    ab.read = function() return "ready> " end
+    ab.list = function()
+      local out = {}
+      for _, info in pairs(running_set) do
+        out[#out + 1] = info
+      end
+      return out
+    end
     ab.kill = function(kopts)
-      lk_kills[#lk_kills + 1] = kopts and kopts.bufnr or nil
+      local b = kopts and kopts.bufnr or nil
+      if b then
+        w_kills[#w_kills + 1] = b
+        running_set[b] = nil
+      end
       return true
     end
 
-    local doer_buf, lk_err, lk_plan = ap.launch("latchkey", { root = tmp_proj, policy = "auto", reuse = false })
-    assert_eq(lk_err, nil, "latchkey live launch succeeds with mocked agent-buffer")
-    assert_eq(#lk_spawns, 2, "latchkey spawns foreground Doer and pre-warms background Watcher")
-    assert_eq(lk_spawns[1].profile, "claude", "spawn 1 is foreground Doer")
-    assert_eq(lk_spawns[1].opts.visible, true, "Doer is visible")
-    assert_eq(lk_spawns[2].profile, "codex", "spawn 2 is background Watcher")
-    assert_eq(lk_spawns[2].opts.visible, false, "Watcher stays hidden in background")
-    assert_eq(lk_spawns[2].opts.fresh, true, "Watcher uses fresh session")
-    assert_eq(lk_spawns[2].opts.prompt, nil, "pre-warmed Watcher burns 0 tokens before Turn-1 Enter")
-    assert_eq(lk_plan.watcher_bufnr, lk_spawns[2].bufnr, "plan exposes watcher_bufnr")
-    assert_eq(#lk_sends, 0, "no prompt sent to Watcher prior to arming")
+    -- Rejects invalid policy and non-running buffer
+    local bad_ok, bad_pol_err = ap.watch(target_a, { policy = "yolo" })
+    assert_eq(bad_ok, false, "watch rejects invalid policy")
+    assert_true(type(bad_pol_err) == "string" and bad_pol_err:find("invalid watch policy", 1, true) ~= nil, "clear invalid policy error")
 
-    assert_eq(lk_plan.arm_watcher(), true, "first arm_watcher delivers Watcher supervision prompt")
-    assert_eq(#lk_sends, 1, "exactly one supervision prompt delivered to Watcher")
-    assert_eq(lk_sends[1].opts.bufnr, lk_spawns[2].bufnr, "supervision prompt targets pre-warmed Watcher buffer")
-    assert_eq(lk_sends[1].opts.submit, true, "supervision prompt is submitted")
-    assert_true(lk_sends[1].text:find("claude@" .. doer_buf, 1, true) ~= nil, "Watcher prompt names exact Doer target")
-    assert_true(lk_sends[1].text:find("SKILL.md", 1, true) ~= nil, "Watcher prompt allowlists read-only SKILL.md access")
-    assert_true(lk_sends[1].text:find("LATCHKEY_ALL_DONE", 1, true) == nil, "Watcher prompt avoids literal completion marker")
-    assert_eq(lk_plan.arm_watcher(), false, "subsequent arm_watcher calls are no-ops")
+    local ghost_buf = vim.api.nvim_create_buf(true, true)
+    local ghost_ok, ghost_err = ap.watch(ghost_buf, { policy = "auto" })
+    assert_eq(ghost_ok, false, "watch rejects non-running target buffer")
+    assert_true(type(ghost_err) == "string" and ghost_err:find("not a running Agent", 1, true) ~= nil, "clear non-running target error")
+    pcall(vim.api.nvim_buf_delete, ghost_buf, { force = true })
 
-    -- Deleting Doer buffer stops background Watcher cleanly
-    pcall(vim.api.nvim_buf_delete, doer_buf, { force = true })
-    assert_true(vim.tbl_contains(lk_kills, lk_spawns[2].bufnr), "closing Doer stops background Watcher")
-
-    ab.spawn, ab.send, ab.status, ab.read, ab.kill = orig_ab_spawn, orig_ab_send, orig_ab_status, orig_ab_read, orig_ab_kill
-    launcher.ensure_skill_ready = orig_ensure
-
-    -- Handoff Log exit handling: missing -> no-op, Discard -> deletes, Save as... -> saves & deletes temp
-    local orig_select = vim.ui.select
-    local orig_input = vim.ui.input
-    local select_calls = 0
-    vim.ui.select = function(_, _, cb)
-      select_calls = select_calls + 1
-      cb("Discard (delete)")
-    end
-    assert_eq(launcher.cleanup_latchkey_log(tmp_state .. "/never_written.md", tmp_proj, { interactive = true, sync = true }), "missing", "unwritten log skips prompt")
-    assert_eq(select_calls, 0, "no UI prompt when Handoff Log was never written")
-
-    local log_discard = tmp_state .. "/discard_log.md"
-    vim.fn.writefile({ "# Latchkey Handoff Log", "Status: COMPLETED" }, log_discard)
-    local discard_act = nil
-    launcher.cleanup_latchkey_log(log_discard, tmp_proj, {
-      interactive = true,
-      sync = true,
-      on_done = function(act) discard_act = act end,
+    -- Starts 1-to-1 Watcher for target_a with heterogeneous CLI and single-target wait prompt
+    local watch_events = {}
+    local ev_au = vim.api.nvim_create_autocmd("User", {
+      pattern = "AgentPowersWatchChanged",
+      callback = function(ev)
+        watch_events[#watch_events + 1] = ev.data
+      end,
     })
-    assert_eq(discard_act, "deleted", "Discard action deletes temp Handoff Log")
-    assert_eq(vim.fn.filereadable(log_discard), 0, "discarded Handoff Log removed from disk")
 
-    local log_save = tmp_state .. "/save_log.md"
-    local saved_dest = tmp_proj .. "/saved-handoff.md"
-    vim.fn.writefile({ "# Latchkey Handoff Log", "- Step 1 done" }, log_save)
-    vim.ui.select = function(_, _, cb) cb("Save as...") end
-    vim.ui.input = function(_, cb) cb(saved_dest) end
-    local save_act, save_path = nil, nil
-    launcher.cleanup_latchkey_log(log_save, tmp_proj, {
-      interactive = true,
-      sync = true,
-      on_done = function(act, p) save_act, save_path = act, p end,
+    local ok_wa, err_wa, rec_wa = ap.watch(target_a, { policy = "auto" })
+    assert_eq(ok_wa, true, "ap.watch starts cleanly on target_a")
+    assert_eq(err_wa, nil, "ap.watch returns nil error")
+    assert_true(rec_wa.watcher ~= "claude", "watch auto-picks heterogeneous CLI distinct from target_a")
+    assert_eq(rec_wa.policy, "auto", "watch records chosen policy")
+    assert_eq(rec_wa.target_buf, target_a, "watch binds to target_a")
+    assert_eq(#w_spawns, 1, "spawns exactly one hidden Watcher")
+    assert_eq(w_spawns[1].opts.visible, false, "Watcher is hidden (buflisted = false)")
+    assert_eq(w_spawns[1].opts.fresh, true, "Watcher uses fresh session")
+    assert_eq(w_spawns[1].opts.submit, true, "Watcher submits watch prompt immediately")
+    assert_true(w_spawns[1].opts.prompt:find('wait "claude@' .. target_a .. '" --stop-on-dialog', 1, true) ~= nil, "Watcher prompt binds strictly to target_a via single-target wait")
+    assert_true(w_spawns[1].opts.prompt:find("wait --all", 1, true) == nil, "Watcher prompt never uses project-wide wait --all")
+    assert_eq(vim.b[rec_wa.bufnr].agent_powers_role, "watcher", "Watcher marks agent_powers_role = watcher")
+    assert_eq(vim.b[rec_wa.bufnr].agent_powers_watch_target, target_a, "Watcher records agent_powers_watch_target")
+    vim.api.nvim_set_current_buf(target_a)
+    assert_eq(ap.watch_status().bufnr, rec_wa.bufnr, "ap.watch_status() defaults to current buffer")
+    assert_eq(ap.is_watcher(rec_wa.bufnr), true, "ap.is_watcher identifies managed Watcher buffer")
+    assert_eq(ap.is_watcher(target_a), false, "ap.is_watcher returns false for normal Agent buffer")
+    assert_eq(ap.watch_count(), 1, "watch_count reports 1")
+    assert_eq(ap.watch_status(target_a).bufnr, rec_wa.bufnr, "watch_status finds target_a Watcher")
+    assert_eq(ap.watch_status(target_b), nil, "target_b remains unwatched (1-to-1 isolation)")
+
+    -- Cannot watch a Watcher itself
+    local self_ok, self_err = ap.watch(rec_wa.bufnr, { policy = "auto" })
+    assert_eq(self_ok, false, "refuses to watch a background Watcher buffer")
+    assert_true(type(self_err) == "string" and self_err:find("Watcher", 1, true) ~= nil, "clear self-watch error")
+
+    -- Second independent Watcher on target_b with allow_all policy coexists cleanly
+    local ok_wb, err_wb, rec_wb = ap.watch(target_b, { policy = "allow_all" })
+    assert_eq(ok_wb, true, "ap.watch starts independent Watcher on target_b")
+    assert_eq(err_wb, nil, "target_b watch returns nil error")
+    assert_eq(rec_wb.policy, "allow_all", "target_b uses allow_all policy")
+    assert_eq(ap.watch_count(), 2, "watch_count reports 2 independent Watchers")
+
+    -- Re-watching target_a with same policy is idempotent; changing policy replaces Watcher cleanly
+    local spawns_before_idem = #w_spawns
+    local ok_idem, _, rec_idem = ap.watch(target_a, { policy = "auto" })
+    assert_eq(ok_idem, true, "idempotent watch returns true")
+    assert_eq(#w_spawns, spawns_before_idem, "idempotent watch spawns no duplicate Watcher")
+    assert_eq(rec_idem.bufnr, rec_wa.bufnr, "idempotent watch preserves existing Watcher")
+
+    -- Switching policy with invalid watcher keeps existing active Watcher alive
+    w_kills = {}
+    local ok_bad_swap, bad_swap_err = ap.watch(target_a, { policy = "allow_all", watcher = "nonexistent_cli", silent = true })
+    assert_eq(ok_bad_swap, false, "invalid watcher swap fails cleanly")
+    assert_true(type(bad_swap_err) == "string", "invalid watcher swap returns error")
+    assert_eq(#w_kills, 0, "failed watcher swap preserves running Watcher")
+    assert_eq(ap.watch_status(target_a).bufnr, rec_wa.bufnr, "existing Watcher stays attached after failed swap")
+
+    local ok_swap, _, rec_swap = ap.watch(target_a, { policy = "allow_all", silent = true })
+    assert_eq(ok_swap, true, "policy switch succeeds")
+    assert_true(vim.tbl_contains(w_kills, rec_wa.bufnr), "policy switch kills previous Watcher")
+    assert_true(rec_swap.bufnr ~= rec_wa.bufnr and rec_swap.policy == "allow_all", "policy switch attaches fresh Watcher")
+
+    -- Watcher self-exit clears Watch state without killing target_a
+    w_kills = {}
+    running_set[rec_swap.bufnr] = nil
+    vim.api.nvim_exec_autocmds("User", {
+      pattern = "AgentBufferExit",
+      data = { bufnr = rec_swap.bufnr, profile = rec_swap.watcher, exit_code = 0 },
     })
-    vim.ui.select = orig_select
-    vim.ui.input = orig_input
-    assert_eq(save_act, "saved", "Save as... reports saved action")
-    assert_eq(save_path, state.normalize(saved_dest), "Save as... returns normalized destination")
-    assert_eq(vim.fn.filereadable(saved_dest), 1, "saved Handoff Log exists at chosen path")
-    assert_eq(vim.fn.filereadable(log_save), 0, "temp state Handoff Log deleted after Save as...")
+    assert_eq(ap.watch_status(target_a), nil, "Watcher self-exit clears target_a Watch record")
+    assert_eq(#w_kills, 0, "Watcher self-exit never kills target_a")
+
+    -- Re-attach and verify toggle = true turns Watch off cleanly (plus PowerShell CLI hint in prompt)
+    local ok_re, _, rec_re = ap.watch(target_a, { policy = "auto", silent = true })
+    assert_eq(ok_re, true, "re-attaching Watch after self-exit succeeds")
+    local last_prompt = w_spawns[#w_spawns] and w_spawns[#w_spawns].opts and w_spawns[#w_spawns].opts.prompt or ""
+    assert_true(last_prompt:find("$env:AGENT_BUFFER_CLI", 1, true) ~= nil, "Watch prompt includes Windows PowerShell invocation hint")
+    local ok_tog = ap.watch(target_a, { toggle = true, silent = true })
+    assert_eq(ok_tog, false, "toggle = true stops active Watch")
+    assert_eq(ap.watch_status(target_a), nil, "toggle = true clears Watch record")
+
+    -- Re-attach for target exit auto-teardown check
+    local ok_re2, _, rec_re2 = ap.watch(target_a, { policy = "allow_all", silent = true })
+    assert_eq(ok_re2, true, "second re-attach succeeds")
+
+    -- Target AgentBufferExit auto-kills its bound Watcher without touching target_b's Watcher
+    w_kills = {}
+    running_set[target_a] = nil
+    vim.api.nvim_exec_autocmds("User", {
+      pattern = "AgentBufferExit",
+      data = { bufnr = target_a, profile = "claude", exit_code = 0 },
+    })
+    assert_true(vim.tbl_contains(w_kills, rec_re2.bufnr), "target_a exit auto-stops its bound Watcher")
+    assert_eq(ap.watch_status(target_a), nil, "target_a Watch record cleared on exit")
+    assert_eq(ap.watch_count(), 1, "target_b Watcher unaffected by target_a exit")
+
+    -- Explicit unwatch stops target_b Watcher
+    w_kills = {}
+    assert_eq(ap.unwatch(target_b), true, "ap.unwatch returns true when stopping active Watcher")
+    assert_true(vim.tbl_contains(w_kills, rec_wb.bufnr), "ap.unwatch kills target_b Watcher")
+    assert_eq(ap.watch_count(), 0, "watch_count returns to 0 after unwatch")
+    assert_eq(ap.unwatch(target_b), false, "second ap.unwatch is a no-op")
+    assert_true(#watch_events >= 4, "AgentPowersWatchChanged emitted across lifecycle transitions")
+
+    local watch_comp = vim.fn.getcompletion("AgentPowersWatch ", "cmdline")
+    assert_true(vim.tbl_contains(watch_comp, "auto") and vim.tbl_contains(watch_comp, "allow_all") and #watch_comp == 2,
+      ":AgentPowersWatch completes auto and allow_all")
+
+    pcall(vim.api.nvim_del_autocmd, ev_au)
+    pcall(vim.api.nvim_buf_delete, target_a, { force = true })
+    pcall(vim.api.nvim_buf_delete, target_b, { force = true })
+    launcher.ensure_skill_ready = orig_ensure_watch_skill
+    ab.spawn, ab.status, ab.kill, ab.list = orig_ab_spawn, orig_ab_status, orig_ab_kill, orig_ab_list
+  end
+
+  -- 7. default_workflow fallback normalizes workflow name (including audit env path)
+  do
+    local prev_def_wf = ap.configure().default_workflow
+    ap.configure({ default_workflow = "audit" })
+    local _, def_err, def_plan = ap.launch(nil, { root = tmp_proj, dry_run = true })
+    ap.configure({ default_workflow = prev_def_wf })
+    assert_eq(def_err, nil, "ap.launch(nil) succeeds with default_workflow fallback")
+    assert_eq(def_plan.workflow, "audit", "ap.launch(nil) normalizes plan.workflow to def.name")
+    assert_eq(def_plan.env.AVIM_WORKFLOW, "audit", "ap.launch(nil) normalizes AVIM_WORKFLOW env")
+    assert_true(type(def_plan.env.AVIM_AUDIT_PATH) == "string" and def_plan.env.AVIM_AUDIT_PATH ~= "", "ap.launch(nil) injects AVIM_AUDIT_PATH when default_workflow is audit")
   end
 
   runtime.available_profiles = orig_avail

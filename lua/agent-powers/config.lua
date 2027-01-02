@@ -32,14 +32,25 @@ local VALID_WORKFLOW_KEYS = {
 local RESERVED_SKILL_NAMES = {
   sdd = true,
   audit = true,
-  latchkey = true,
   wiki = true,
   workflow = true,
   ["engineering-principles"] = true,
   buffer = true,
 }
 
-M.LATCHKEY_POLICIES = { "auto", "allow_all", "conservative" }
+M.WATCH_POLICIES = { "auto", "allow_all" }
+
+local VALID_POLICIES = {
+  auto = true,
+  allow_all = true,
+}
+
+---Return true when `v` is a supported dialog Watch approval policy (`"auto"` or `"allow_all"`).
+---@param v any
+---@return boolean
+function M.is_valid_policy(v)
+  return type(v) == "string" and VALID_POLICIES[v] == true
+end
 
 local function is_safe_relative_path(path)
   if path:match("^[/\\]") or path:match("^%a:") then
@@ -60,8 +71,9 @@ local function collect_reserved_names()
   end
   local extra_dirs = type(M.options.extra_skill_dirs) == "table" and M.options.extra_skill_dirs or {}
   for _, dir in ipairs(extra_dirs) do
-    if type(dir) == "string" and dir ~= "" and vim.fn.isdirectory(dir) == 1 then
-      for _, file in ipairs(vim.fn.glob(dir .. "/*/SKILL.md", false, true)) do
+    local norm_dir = (type(dir) == "string" and dir ~= "") and state.normalize(dir) or nil
+    if norm_dir and vim.fn.isdirectory(norm_dir) == 1 then
+      for _, file in ipairs(vim.fn.glob(norm_dir .. "/*/SKILL.md", false, true)) do
         local sk_name = vim.fs.basename(vim.fs.dirname(state.normalize(file)))
         if sk_name and sk_name ~= "" then
           reserved[sk_name] = true
@@ -95,18 +107,6 @@ M.WORKFLOWS = {
     layout = "agent",
     builtin = true,
     description = "Independent fresh-context blind full-project audit",
-  },
-  latchkey = {
-    name = "latchkey",
-    skill = "latchkey",
-    role = "doer",
-    fresh = false,
-    label = "Latchkey",
-    supports_mode = false,
-    supports_policy = true,
-    layout = "docs",
-    builtin = true,
-    description = "Unattended multi-step relay & on-duty dialog supervision",
   },
   wiki = {
     name = "wiki",
@@ -169,13 +169,12 @@ M.defaults = {
   --   "state"   (default) = isolated outside the repo under stdpath("state")/agent-powers/audits/<hash>/
   --   "project"           = inside the project root
   audit_storage = "state",
-  -- Latchkey unattended relay & on-duty dialog supervision settings.
-  -- When `doer` / `watcher` are nil, they inherit `roles.main` / `roles.helper` respectively.
-  latchkey = {
-    doer = nil,       -- Executor CLI profile (nil -> roles.main -> default_profile)
-    watcher = nil,    -- On-duty supervisor CLI profile (nil -> roles.helper -> roles.main)
-    policy = "auto",  -- "auto" | "allow_all" | "conservative"
-    max_steps = 10,   -- Maximum relay steps before stopping for human review
+  -- 1-to-1 background dialog Watch settings.
+  -- When `watcher` is nil it inherits `roles.helper` or auto-selects a heterogeneous runnable CLI
+  -- different from the watched target Agent.
+  watch = {
+    watcher = nil,   -- Background dialog Watcher CLI profile (nil -> roles.helper -> alternate runnable CLI)
+    policy = "auto", -- "auto" | "allow_all"
   },
   -- Neutral canonical directory storing declarative User Workflows (<dir>/<name>/workflow.json + SKILL.md).
   -- nil defaults to stdpath("config")/agent-powers/workflows (hosts like aVim inject lua/user/workflows).
@@ -391,7 +390,9 @@ function M.get_workflow(name)
   local all = M.all_workflows()
   local def = all[name]
   if type(def) ~= "table" then
-    return nil, ("unknown workflow '%s' (available: %s)"):format(name, table.concat(M.list_workflows(), ", "))
+    local avail = vim.tbl_keys(all)
+    table.sort(avail)
+    return nil, ("unknown workflow '%s' (available: %s)"):format(name, table.concat(avail, ", "))
   end
   return vim.deepcopy(def), nil
 end

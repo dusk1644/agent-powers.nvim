@@ -5,7 +5,11 @@ local M = {}
 local IS_WINDOWS = vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1
 
 function M.normalize(path)
-  local norm = tostring(path or ""):gsub("\\", "/")
+  local s = tostring(path or "")
+  if s == "~" or s:match("^~[/\\]") then
+    s = vim.fn.expand("~") .. s:sub(2)
+  end
+  local norm = s:gsub("\\", "/")
   local is_unc = norm:sub(1, 2) == "//"
   norm = norm:gsub("/+", "/")
   if is_unc then
@@ -35,14 +39,6 @@ function M.state_dir_path()
   return normalize(vim.fn.stdpath("state") .. "/agent-powers")
 end
 
-function M.state_dir()
-  local dir = M.state_dir_path()
-  if vim.fn.isdirectory(dir) == 0 then
-    vim.fn.mkdir(dir, "p")
-  end
-  return dir
-end
-
 ---Read-only isolated audit report directory for a project root under `stdpath("state")/agent-powers/audits/<hash>`.
 ---Does not create directories on disk so dry-run planning remains side-effect-free.
 ---@param root string
@@ -50,15 +46,6 @@ end
 function M.audit_dir_path(root)
   local key = M.path_key(root)
   return M.state_dir_path() .. "/audits/" .. vim.fn.sha256(key):sub(1, 16)
-end
-
----Read-only isolated latchkey handoff log directory for a project root under
----`stdpath("state")/agent-powers/latchkey/<hash>`. Side-effect-free for dry-run planning.
----@param root string
----@return string
-function M.latchkey_dir_path(root)
-  local key = M.path_key(root)
-  return M.state_dir_path() .. "/latchkey/" .. vim.fn.sha256(key):sub(1, 16)
 end
 
 ---Resolve project root (nearest .git upward or cwd).

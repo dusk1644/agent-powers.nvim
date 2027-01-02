@@ -11,12 +11,12 @@ You are helping the user design and register a clean, reusable **User Workflow**
 
 Before creating a Workflow, briefly verify whether a plain Skill is simpler:
 - **Plain Skill suffices**: a short one-off prompt with no dedicated layout, no `fresh = true` isolation, and no `preset` multi-Agent roles.
-- **User Workflow adds value**: the user wants one-click launching in the Workflow list / Quick Open, `fresh = true` isolated context, `preset` / `simple` role modes, or a dedicated host layout (`agent` / `docs` / `tree`).
+- **User Workflow adds value**: the user wants one-click launching via `:AgentPowersLaunch` / `:AgentPowersPresets` (or host workflow pickers), `fresh = true` isolated context, `preset` / `simple` role modes, or a dedicated host layout (`agent` / `docs` / `tree`).
 
 ## 2. Clarify Requirements Concisely (One Round)
 
 Ask or confirm only what is missing:
-1. **Name & Label**: lowercase id (`^[a-z][a-z0-9_-]*$`, must NOT shadow reserved built-in workflows/skills: `sdd`, `audit`, `latchkey`, `wiki`, `workflow`, `engineering-principles`, `buffer`, or any installed host skill) and short display label.
+1. **Name & Label**: lowercase id (`^[a-z][a-z0-9_-]*$`, must NOT shadow reserved built-in workflows/skills: `sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`, `buffer`, or any installed host skill) and short display label.
 2. **Goal & Inputs**: what problem it solves, what inputs/files it inspects, and what outputs it produces.
 3. **Human Gates**: where the Agent must pause for human approval (keep Human-in-the-Loop).
 4. **Execution Metadata**:
@@ -28,14 +28,13 @@ Ask or confirm only what is missing:
 ## 3. Resolve Target Directory (Neutral Canonical Source)
 
 Determine `<USER_WORKFLOWS_DIR>` in this exact order:
-1. `$AVIM_USER_WORKFLOWS_DIR` (exported automatically inside aVim sessions).
-2. `$AVIM_ROOT/lua/user/workflows` (if `$AVIM_ROOT` is set).
-3. `stdpath("config")/agent-powers/workflows` (standalone Neovim default: `~/.config/nvim/agent-powers/workflows` on Linux/macOS, `%LOCALAPPDATA%\nvim\agent-powers\workflows` on Windows; ask once if unsure).
+1. `$AVIM_USER_WORKFLOWS_DIR` (when exported by a Neovim host).
+2. `stdpath("config")/agent-powers/workflows` (standalone Neovim default: `~/.config/nvim/agent-powers/workflows` on Linux/macOS, `%LOCALAPPDATA%\nvim\agent-powers\workflows` on Windows; ask once if unsure).
 
 **Hard Rules**:
-- NEVER edit built-in skills (`sdd`, `audit`, `latchkey`, `wiki`, `workflow`, `engineering-principles`) or core plugin source.
+- NEVER edit built-in skills (`sdd`, `audit`, `wiki`, `workflow`, `engineering-principles`) or core plugin source.
 - NEVER build custom DAGs, state machines, or layout DSLs — methodology stays in concise Markdown.
-- NEVER auto-assign keymaps (tell the user they can bind one later via `/avim` or personal Neovim config).
+- NEVER auto-assign keymaps (tell the user they can bind one later in their own Neovim config).
 
 ## 4. Write Files & Link Across All CLIs
 
@@ -57,7 +56,5 @@ Create `<USER_WORKFLOWS_DIR>/<name>/`:
 2. **`SKILL.md`**: concise frontmatter (`name`, `description`) + clear step-by-step instructions scaled to the task's actual complexity (add `references/` only when genuinely needed).
 
 3. **Link & Verify**:
-   - Link the new skill across every detected CLI so switching CLIs never loses the workflow:
-     - Inside aVim: run `nvim --headless -u NONE -l "$AVIM_ROOT/scripts/install-skills.lua"` (or advise `:AgentPowersLinkSkills`).
-     - Validate if inside aVim: run `nvim --headless -u NONE -l "$AVIM_ROOT/scripts/verify-user.lua"`.
-   - Report created file paths, linked CLI targets, and how to launch the new workflow (Workflow list, `:AgentPowersLaunch <name>`, or `<leader><space>` Quick Open).
+   - Tell the user to run `:AgentPowersLinkSkills` inside Neovim (or invoke the host's skill-linking command if one is configured) so the new skill is live-linked across every detected CLI, and `:checkhealth agent-powers` to validate `workflow.json`.
+   - Report created file paths and how to launch the new workflow (`:AgentPowersLaunch <name>`, `:AgentPowersPresets`, or the host's workflow list).

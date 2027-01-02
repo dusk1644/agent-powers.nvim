@@ -59,16 +59,16 @@ TW="${TW#spawned }"
 "$AGENT_BUFFER_CLI" read "$TW" --lines 100
 ```
 
-- Always spawn helpers/workers in the background (**do NOT pass `--visible`** unless the user explicitly asks to open a split) — background Agents automatically appear in the Agent Pane Group Winbar with live status indicators and can be switched with `[g`/`]g` or click.
-- Keep every role bounded (1 focused round per step, zero recursive spawning, zero endless auto-chat).
+- Always spawn helpers/workers in the background (**do NOT pass `--visible`** unless the user explicitly asks to open a split) — hidden background Agents stay inspectable via `$AGENT_BUFFER_CLI read` and any host UI that tracks them.
+- Keep every role bounded (1 focused round per step, zero recursive spawning, zero endless auto-chat; pass explicit scope — changed files/diff + target risk areas — to post-implementation `auditor` runs instead of unscoped whole-repo sweeps, cap audit-fix cycles at **3 rounds max** with progressively narrowed diff scope, and stop for human decision once `high = 0`, new regressions = `0`, and core-path `medium = 0`, or when the Round 3 cap / recurring-module circuit breaker trips; hand visual/interactive UX feel to live human testing).
 
 ## Clarify → Specify → Confirm
 
 1. **Clarify**: Never ask the human facts you can verify in `cwd` (or via `helper`). Resolve key decision branches 2–3 questions at a time, always stating your recommended choice so the user can steer quickly (skip ceremony for tiny tasks).
 2. **Research & Challenge** *(`[preset]`)*: Dispatch `helper` for missing facts and `auditor` for independent critique; synthesize consensus, disagreements, and **rejected alternatives (and why)**.
-3. **Write Truth Docs** in `cwd` (live-previewed in the adjacent Docs Pane Group; do **not** edit production code until the user approves):
+3. **Write Truth Docs** in `cwd` (live-reloaded in Neovim via native `autoread`; do **not** edit production code until the user approves):
    - **`spec.md`**: Goal & Non-Goals · Requirements & Verifiable Acceptance Criteria · Architecture, Affected Files & Rejected Alternatives · Vertical-Slice Implementation Checklist (each slice independently runnable & verifiable) & Verification Commands.
-   - **`AGENTS.md`**: Module boundaries, layering contracts, conventions, plus two permanent coding rules: *(a) sweep the whole repo for stale callers after any rename/move/removal and keep code/docs/tests aligned; (b) never make the cure worse than the disease (triage audit findings pragmatically instead of piling on defensive bloat)*.
+   - **`AGENTS.md`**: Module boundaries, layering contracts, conventions, plus two permanent coding rules: *(a) sweep the whole repo for stale callers after any rename/move/removal and keep code/docs/tests aligned; (b) never make the cure worse than the disease — triage audit findings pragmatically instead of piling on defensive bloat, touch only what is broken during bugfixes (never bundle speculative micro-optimizations or drive-by refactors without a real bottleneck), and if the same feature/module keeps surfacing defects across consecutive audit rounds, stop patching and ask the human to simplify, redesign, or cut it*.
    - **`README.md`** *(only when `cwd/.git` exists)*: Real user-facing behavior and usage.
    - **`decisions/*.md`** *(optional)*: Settled architectural trade-offs.
 4. **Confirm**: Stop after writing truth docs and ask the user to review before coding starts.

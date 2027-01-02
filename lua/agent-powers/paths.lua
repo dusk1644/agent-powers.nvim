@@ -1,12 +1,12 @@
 -- Locate the plugin root from a Lua module's source path so sibling asset folders
--- (prompts/, skills/) resolve regardless of cwd or how the plugin was installed.
+-- (`skills/`) resolve regardless of cwd or how the plugin was installed.
 
 local M = {}
 
 local uv = vim.uv or vim.loop
 
 ---@param source string `debug.getinfo(1, "S").source`
----@param suffix string path relative to the plugin root, e.g. "lua/agent-powers/prompts.lua"
+---@param suffix string path relative to the plugin root, e.g. "lua/agent-powers/skills.lua"
 ---@return string|nil
 function M.plugin_root_from_source(source, suffix)
   if type(source) ~= "string" or source:sub(1, 1) ~= "@" then

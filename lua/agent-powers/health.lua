@@ -38,23 +38,35 @@ function M.check()
     ))
   end
 
-  local main_prof = runtime.resolve_profile("main")
-  local worker_prof = runtime.resolve_profile("worker")
-  local helper_prof = runtime.resolve_profile("helper")
-  local auditor_prof = runtime.resolve_profile("auditor", main_prof)
-  health.info(("main    -> %s"):format(tostring(main_prof or "none")))
-  health.info(("worker  -> %s"):format(tostring(worker_prof or "auto")))
-  health.info(("helper  -> %s"):format(tostring(helper_prof or "auto")))
-  health.info(("auditor -> %s"):format(tostring(auditor_prof or "none")))
-  local lk_res, lk_err = runtime.resolve_latchkey()
-  if lk_res then
-    health.info(("latchkey -> doer=%s, watcher=%s, policy=%s"):format(
-      tostring(lk_res.doer),
-      tostring(lk_res.watcher),
-      tostring(lk_res.policy)
-    ))
-  elseif lk_err then
-    health.warn("latchkey configuration issue: " .. tostring(lk_err))
+  local main_prof, main_err = runtime.resolve_profile("main")
+  local worker_prof, worker_err = runtime.resolve_profile("worker")
+  local helper_prof, helper_err = runtime.resolve_profile("helper")
+  local auditor_prof, auditor_err = runtime.resolve_profile("auditor", main_prof)
+  local wiki_prof, wiki_err = runtime.resolve_profile("wiki")
+  local function report_role(label, prof, err, fallback)
+    if prof then
+      health.info(("%-7s -> %s"):format(label, prof))
+    elseif err then
+      health.warn(("%-7s configuration issue: %s"):format(label, tostring(err)))
+    else
+      health.info(("%-7s -> %s"):format(label, fallback))
+    end
+  end
+  report_role("main", main_prof, main_err, "none")
+  report_role("worker", worker_prof, worker_err, "auto")
+  report_role("helper", helper_prof, helper_err, "auto")
+  report_role("auditor", auditor_prof, auditor_err, "none")
+  report_role("wiki", wiki_prof, wiki_err, "auto")
+  local watcher_prof, watcher_err = runtime.resolve_watcher(main_prof)
+  local raw_pol = type(config.options.watch) == "table" and config.options.watch.policy or nil
+  local watch_pol = require("agent-powers.watch").effective_policy()
+  if raw_pol ~= nil and not config.is_valid_policy(raw_pol) then
+    health.warn(("watch.policy '%s' is invalid (expected 'auto' or 'allow_all'); falling back to 'auto'"):format(tostring(raw_pol)))
+  end
+  if watcher_prof then
+    health.info(("watch   -> watcher=%s, policy=%s"):format(tostring(watcher_prof), tostring(watch_pol)))
+  elseif watcher_err then
+    health.warn("watch configuration issue: " .. tostring(watcher_err))
   end
 
   if main_prof and auditor_prof and main_prof ~= auditor_prof then
